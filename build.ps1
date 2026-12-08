@@ -28,7 +28,8 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 # 3. The window: a self-contained WinUI 3 app
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 #    (`dotnet build`, not `publish`: publish leaves out the compiled XAML of an unpackaged WinUI app)
-$ver = if ($Version) { @("-p:Version=$Version") } else { @() }
+$ver = @()
+if ($Version) { $ver += "-p:Version=$Version" }
 dotnet build (Join-Path $root "app\RaceEngineer.csproj") -c Release -o $out -nologo -v q @ver
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
 
