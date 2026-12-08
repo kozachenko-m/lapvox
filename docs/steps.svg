@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 250" role="img" aria-label="Three steps: download and unzip, connect Claude and ElevenLabs, press Start coach and drive">
+  <style>
+    .t { font-family: Segoe UI, Helvetica, Arial, sans-serif; }
+    .card { fill: #161b22; stroke: #30363d; stroke-width: 1.5; }
+    .n { font-size: 30px; font-weight: 700; fill: #0d1117; }
+    .h { font-size: 25px; font-weight: 700; fill: #f0f6fc; }
+    .p { font-size: 18px; fill: #9da7b3; }
+    .arrow { fill: none; stroke: #484f58; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="1200" height="250" rx="18" fill="#0d1117"/>
+
+  <rect class="card" x="32" y="32" width="344" height="186" rx="14"/>
+  <circle cx="78" cy="80" r="24" fill="#ffb000"/>
+  <text class="t n" x="78" y="91" text-anchor="middle">1</text>
+  <text class="t h" x="56" y="144">Download and unzip</text>
+  <text class="t p" x="56" y="174">Unzip anywhere and open</text>
+  <text class="t p" x="56" y="198">LapVox.exe</text>
+
+  <path class="arrow" d="M388 125 H408 M400 115 L410 125 L400 135"/>
+
+  <rect class="card" x="428" y="32" width="344" height="186" rx="14"/>
+  <circle cx="474" cy="80" r="24" fill="#ffb000"/>
+  <text class="t n" x="474" y="91" text-anchor="middle">2</text>
+  <text class="t h" x="452" y="144">Get two green ticks</text>
+  <text class="t p" x="452" y="174">Sign in to Claude and paste</text>
+  <text class="t p" x="452" y="198">your ElevenLabs key</text>
+
+  <path class="arrow" d="M784 125 H804 M796 115 L806 125 L796 135"/>
+
+  <rect class="card" x="824" y="32" width="344" height="186" rx="14"/>
+  <circle cx="870" cy="80" r="24" fill="#3fb950"/>
+  <text class="t n" x="870" y="91" text-anchor="middle">3</text>
+  <text class="t h" x="848" y="144">Start coach and drive</text>
+  <text class="t p" x="848" y="174">Open iRacing, drive one clean</text>
+  <text class="t p" x="848" y="198">lap, then just talk</text>
+</svg>

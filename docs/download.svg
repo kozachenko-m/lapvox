@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 112" role="img" aria-label="Download for Windows">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2ea043"/>
+      <stop offset="1" stop-color="#238636"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="516" height="108" rx="20" fill="url(#g)" stroke="#3fb950" stroke-width="2"/>
+  <!-- arrow into a tray -->
+  <g fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66 28 V66"/>
+    <path d="M48 50 L66 68 L84 50"/>
+    <path d="M40 84 H92"/>
+  </g>
+  <text x="122" y="54" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#ffffff">Download for Windows</text>
+  <text x="123" y="84" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="18" fill="#d2f5da">Free · latest version · no installer</text>
+</svg>

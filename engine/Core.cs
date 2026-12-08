@@ -12,9 +12,17 @@ public static class Paths
     public static string Root => AppContext.BaseDirectory;
     public static string Prompts => Path.Combine(Root, "engineer");                 // RADIO.md, WRITER.md
     public static string Documents => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-    public static string Data { get; } =
-        Environment.GetEnvironmentVariable("RACE_ENGINEER_HOME") is { Length: > 0 } home
-            ? home : Path.Combine(Documents, "RaceEngineer");
+    public static string Data { get; } = FindData();
+
+    // The app was called Race Engineer before: a data folder or variable with that name still works.
+    private static string FindData()
+    {
+        foreach (var name in new[] { "LAPVOX_HOME", "RACE_ENGINEER_HOME" })
+            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } home) return home;
+        var now = Path.Combine(Documents, "LapVox");
+        var old = Path.Combine(Documents, "RaceEngineer");
+        return !Directory.Exists(now) && Directory.Exists(old) ? old : now;
+    }
     public static string Engineer => Path.Combine(Data, "engineer");               // cwd of the agent sessions
     public static string Tracks => Path.Combine(Engineer, "tracks");               // corner maps, reference and rival laps
     public static string Logs => Path.Combine(Data, "logs");

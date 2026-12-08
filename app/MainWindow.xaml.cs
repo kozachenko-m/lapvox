@@ -192,7 +192,7 @@ public sealed partial class MainWindow : Window
         {
             ClaudeCard.Description = _waiting == "install"
                 ? "Installing… Follow the console window that opened."
-                : "Not installed on this PC. Race Engineer can install it for you.";
+                : "Not installed on this PC. LapVox can install it for you.";
             Mark(ClaudeMark, ClaudeBusy, _waiting == "install" ? null : false);
             (ClaudeAction.Content, ClaudeAction.IsEnabled, ClaudeAction.Visibility) =
                 ("Install", _waiting != "install", Visibility.Visible);
