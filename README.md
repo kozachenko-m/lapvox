@@ -45,8 +45,8 @@ Nothing else. Python and .NET are inside the app.
 
 ## Setup
 
-1. Download `RaceEngineer-win-x64` from the latest [build](../../actions/workflows/build.yml) or
-   [release](../../releases), unzip it anywhere and run `RaceEngineer.exe`.
+1. Download `RaceEngineer-win-x64.zip` from the latest [release](../../releases/latest), unzip it anywhere
+   and run `RaceEngineer.exe`.
 2. **Claude Code**: if the check is red, press *Install*, then *Sign in*.
 3. **ElevenLabs API key**: paste the key and press *Save*. A restricted key with *Text to Speech*,
    *Speech to Text* and *Voices: read* is enough.
@@ -127,7 +127,7 @@ git clone https://github.com/kozachenko-m/race-engineer.git
 ```
 
 The app lands in `dist\RaceEngineer`. GitHub Actions runs the same script on every push
-(`.github/workflows/build.yml`) and keeps the folder as an artifact.
+(`.github/workflows/build.yml`), and every push to `main` becomes a release with the zip attached.
 
 To work on the coach without building, `.\start.ps1` runs it straight from the source with a console.
 `.\start.ps1 --text` runs without audio so you can type phrases, `--devices` lists audio devices, `--listen`

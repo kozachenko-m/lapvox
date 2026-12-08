@@ -1,11 +1,11 @@
 name: Build
 
-# Builds the Windows app on every push to main and on pull requests, and keeps the result as an artifact.
-# A tag like v0.2.0 also attaches the zip to a GitHub release.
+# Builds the Windows app on every push to main and on pull requests.
+# A push to main also publishes a release: v<major>.<minor>.<run number>, with the zip attached.
+# The major and minor come from <Version> in app/RaceEngineer.csproj; bump them there.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write        # only used to attach the zip to a release on a tag
+  contents: write        # to create the release
 
 jobs:
   windows:
@@ -32,12 +32,20 @@ jobs:
         with:
           dotnet-version: "9.0.x"
 
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $base = ([xml](Get-Content app/RaceEngineer.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
+          $parts = $base.Split(".")
+          "value=$($parts[0]).$($parts[1]).${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+
       - name: Check the Python sources compile
         run: python -m compileall -q bridge coach_main.py
 
       - name: Build the app
         shell: pwsh
-        run: ./build.ps1 -Zip
+        run: ./build.ps1 -Zip -Version ${{ steps.version.outputs.value }}
 
       - name: Smoke test the packaged engine
         shell: pwsh
@@ -54,8 +62,11 @@ jobs:
           retention-days: 5      # private repos get 500 MB of artifact storage for free
           if-no-files-found: error
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish the release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/RaceEngineer-win-x64.zip --generate-notes
+        run: >
+          gh release create "v${{ steps.version.outputs.value }}" dist/RaceEngineer-win-x64.zip
+          --target "${{ github.sha }}" --title "Race Engineer ${{ steps.version.outputs.value }}" --generate-notes

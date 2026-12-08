@@ -5,7 +5,7 @@
 #   .\build.ps1 -Zip       build and make dist\RaceEngineer-win-x64.zip
 #
 # Needs on the build machine: Python 3.12+ and the .NET 9 SDK.
-param([switch]$Zip)
+param([switch]$Zip, [string]$Version)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $out = Join-Path $root "dist\RaceEngineer"
@@ -28,7 +28,8 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 # 3. The window: a self-contained WinUI 3 app
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 #    (`dotnet build`, not `publish`: publish leaves out the compiled XAML of an unpackaged WinUI app)
-dotnet build (Join-Path $root "app\RaceEngineer.csproj") -c Release -o $out -nologo -v q
+$ver = if ($Version) { @("-p:Version=$Version") } else { @() }
+dotnet build (Join-Path $root "app\RaceEngineer.csproj") -c Release -o $out -nologo -v q @ver
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
 
 # 4. Put the engine next to the window
