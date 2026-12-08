@@ -1,0 +1,229 @@
+<Window
+    x:Class="RaceEngineer.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tk="using:CommunityToolkit.WinUI.Controls"
+    Title="Race Engineer">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root" Loaded="OnLoaded">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- title bar -->
+        <StackPanel x:Name="AppTitleBar" Orientation="Horizontal" Spacing="12" Padding="16,0,0,0">
+            <Image Source="Assets/icon.png" Width="18" Height="18" VerticalAlignment="Center" />
+            <TextBlock Text="Race Engineer" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnSpacing="24" Padding="36,4,36,28" MaxWidth="1240">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" MinWidth="460" />
+                <ColumnDefinition Width="2*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- left: status, setup, settings -->
+            <ScrollViewer Grid.Column="0" Margin="0,0,-12,0" Padding="0,0,12,0">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Race Engineer" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,18" />
+
+                    <!-- status and the main button -->
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="24,22">
+                        <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Ellipse x:Name="LiveDot" Width="10" Height="10" VerticalAlignment="Center" Margin="2,2,0,0"
+                                             Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
+                                    <TextBlock x:Name="StateTitle" Text="Checking…" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                </StackPanel>
+                                <TextBlock x:Name="StateText" Text="Looking for Claude Code and your ElevenLabs key."
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                    <FontIcon x:Name="SimIcon" Glyph="&#xE7FC;" FontSize="14"
+                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <TextBlock x:Name="SimText" Text="iRacing is not running"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <Button x:Name="GoButton" Grid.Column="1" Content="Start coach" IsEnabled="False"
+                                    Style="{StaticResource AccentButtonStyle}" MinWidth="148" Height="40"
+                                    VerticalAlignment="Center" Click="OnGo" />
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="Setup" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="2,24,0,6" />
+
+                    <tk:SettingsCard x:Name="ClaudeCard" Header="Claude Code" Description="Checking…">
+                        <tk:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE756;" />
+                        </tk:SettingsCard.HeaderIcon>
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <HyperlinkButton x:Name="ClaudeRecheck" Content="Check again" Click="OnClaudeRecheck" />
+                            <Button x:Name="ClaudeAction" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}"
+                                    Click="OnClaudeAction" />
+                            <Grid Width="24" Height="24">
+                                <ProgressRing x:Name="ClaudeBusy" Width="20" Height="20" IsActive="True" />
+                                <FontIcon x:Name="ClaudeMark" FontSize="22" Visibility="Collapsed" />
+                            </Grid>
+                        </StackPanel>
+                    </tk:SettingsCard>
+
+                    <tk:SettingsExpander x:Name="KeyCard" Header="ElevenLabs API key" Description="Checking…">
+                        <tk:SettingsExpander.HeaderIcon>
+                            <FontIcon Glyph="&#xE8D7;" />
+                        </tk:SettingsExpander.HeaderIcon>
+                        <Grid Width="24" Height="24">
+                            <ProgressRing x:Name="KeyBusy" Width="20" Height="20" IsActive="True" />
+                            <FontIcon x:Name="KeyMark" FontSize="22" Visibility="Collapsed" />
+                        </Grid>
+                        <tk:SettingsExpander.Items>
+                            <tk:SettingsCard ContentAlignment="Left">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <PasswordBox x:Name="KeyBox" Width="340" PlaceholderText="Paste your API key"
+                                                     KeyDown="OnKeyBoxKeyDown" />
+                                        <Button x:Name="KeySave" Content="Save" Style="{StaticResource AccentButtonStyle}"
+                                                Click="OnKeySave" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                        <Run Text="A restricted key is enough: Text to Speech, Speech to Text and Voices (read). It stays on this PC." />
+                                        <Hyperlink Click="OnGetKey">Create a key at elevenlabs.io</Hyperlink>
+                                    </TextBlock>
+                                </StackPanel>
+                            </tk:SettingsCard>
+                        </tk:SettingsExpander.Items>
+                    </tk:SettingsExpander>
+
+                    <TextBlock Text="Coach" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="2,24,0,6" />
+
+                    <tk:SettingsCard Header="Language" Description="The language it starts in. It answers in whatever language you speak.">
+                        <tk:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xF2B7;" />
+                        </tk:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="LangBox" MinWidth="200" SelectionChanged="OnSetting" />
+                    </tk:SettingsCard>
+
+                    <tk:SettingsCard Header="How much it talks" Description="Fine-tune by voice: “quiet in turn one”, “shorter”, “quiet for ten minutes”.">
+                        <tk:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8BD;" />
+                        </tk:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="TalkBox" MinWidth="200" SelectionChanged="OnSetting">
+                            <ComboBoxItem Content="Only when I ask" Tag="quiet" />
+                            <ComboBoxItem Content="Key tips" Tag="balanced" />
+                            <ComboBoxItem Content="Every corner" Tag="full" />
+                        </ComboBox>
+                    </tk:SettingsCard>
+
+                    <tk:SettingsExpander x:Name="ModeCard" Header="When it listens"
+                                         Description="Always listening needs no hands. Push to talk keeps the microphone closed until you hold a button.">
+                        <tk:SettingsExpander.HeaderIcon>
+                            <FontIcon Glyph="&#xE7C8;" />
+                        </tk:SettingsExpander.HeaderIcon>
+                        <ComboBox x:Name="ModeBox" MinWidth="200" SelectionChanged="OnSetting">
+                            <ComboBoxItem Content="Always listening" Tag="open" />
+                            <ComboBoxItem Content="Push to talk" Tag="ptt" />
+                        </ComboBox>
+                        <tk:SettingsExpander.Items>
+                            <tk:SettingsCard x:Name="PttCard" Header="Push-to-talk button"
+                                             Description="No button assigned yet.">
+                                <Button x:Name="PttAssign" Content="Assign" MinWidth="200" Click="OnPttAssign" />
+                            </tk:SettingsCard>
+                        </tk:SettingsExpander.Items>
+                    </tk:SettingsExpander>
+
+                    <tk:SettingsCard Header="Microphone">
+                        <tk:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE720;" />
+                        </tk:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="InBox" MinWidth="200" MaxWidth="300" SelectionChanged="OnSetting" />
+                    </tk:SettingsCard>
+
+                    <tk:SettingsCard Header="Headphones">
+                        <tk:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE7F6;" />
+                        </tk:SettingsCard.HeaderIcon>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="RadioCheckButton" Content="Radio check" Click="OnRadioCheck" />
+                            <ComboBox x:Name="OutBox" MinWidth="200" MaxWidth="300" SelectionChanged="OnSetting" />
+                        </StackPanel>
+                    </tk:SettingsCard>
+
+                    <tk:SettingsCard Header="Send pit commands to iRacing" Description="Off: it reads fuel and tyres back but changes nothing in the sim.">
+                        <tk:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE90F;" />
+                        </tk:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="PitSwitch" Toggled="OnPitToggled" />
+                    </tk:SettingsCard>
+
+                    <TextBlock x:Name="ApplyHint" Visibility="Collapsed" Margin="2,8,0,0"
+                               Text="Changes apply the next time you start the coach."
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                    <StackPanel Orientation="Horizontal" Spacing="4" Margin="-10,12,0,0">
+                        <HyperlinkButton Content="Open my data folder" Click="OnOpenData" />
+                        <TextBlock x:Name="VersionText" VerticalAlignment="Center" Margin="12,0,0,0"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- right: the radio and what to say -->
+            <Grid Grid.Column="1" RowSpacing="8" Margin="0,58,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Padding="20,14,12,10">
+                            <TextBlock Text="Radio" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <ToggleButton x:Name="DetailsToggle" Content="Details" HorizontalAlignment="Right"
+                                          Padding="10,4" FontSize="12" Click="OnDetails" />
+                        </Grid>
+                        <ScrollViewer x:Name="LogScroll" Grid.Row="1" Padding="20,0,14,14">
+                            <StackPanel x:Name="LogPanel" Spacing="6" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="LogEmpty" Grid.Row="1" Margin="20,0,20,0" TextWrapping="Wrap"
+                                   Text="Nothing on the radio yet. What you and the engineer say shows up here."
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8"
+                        Padding="20,14,20,16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Everything else, just say it" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <Grid x:Name="PhraseGrid" ColumnSpacing="16" RowSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

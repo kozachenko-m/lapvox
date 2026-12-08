@@ -178,6 +178,11 @@ class Ears:
         self.enabled = True
         self._q: asyncio.Queue = asyncio.Queue()
         self._pending = None
+        self.ptt = None                         # push to talk: the microphone is live only while a button is held
+        if CFG.get("talk_mode") == "ptt" and CFG.get("ptt_button") is not None:
+            from .buttons import PushToTalk
+            self.ptt = PushToTalk(CFG.get("ptt_guid", ""), CFG.get("ptt_device", ""), CFG["ptt_button"])
+            log.info("push to talk on %s, button %d", self.ptt.device, self.ptt.button + 1)
 
     def _mic(self, loop):
         def cb(indata, frames, t, status):
@@ -208,12 +213,16 @@ class Ears:
                         t_conn = self._rx_t = time.time()
                         self._loud, self._partial = 0, ("", t_conn)
                         recv = asyncio.create_task(self._recv(ws))
+                        was_talking = False
                         try:
                             while not recv.done():
                                 chunk = await self._q.get()
                                 while self._q.qsize() > 30:            # never fall behind real time
                                     chunk = self._q.get_nowait()
                                 muted = not self.enabled or (self.mouth.speaking and not CFG.get("barge_in"))
+                                talking = self.ptt.open if self.ptt else True
+                                if self.ptt:                           # the button decides, even over the engineer
+                                    muted = not self.enabled or not talking
                                 now = time.time()
                                 pk = max(abs(v) for v in memoryview(chunk).cast("h")[::8]) if chunk else 0
                                 self._peak = max(self._peak, pk)
@@ -232,6 +241,9 @@ class Ears:
                                     break
                                 force = bool(CFG.get("stt_force_commit")) and bool(self._partial[0]) \
                                     and now - self._partial[1] > 3.0
+                                if self.ptt and was_talking and not talking and self._partial[0]:
+                                    force = True                       # button released: that was the phrase
+                                was_talking = talking
                                 if force:
                                     log.info("STT forced commit: %s", self._partial[0])
                                     self._partial = ("", now)

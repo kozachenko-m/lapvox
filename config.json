@@ -11,6 +11,7 @@
   "stt_language": "",
   "stt_silence_secs": 0.6,
   "stt_keyterms": ["brake bias", "trail braking", "understeer", "oversteer", "apex", "undercut", "box", "pit", "fuel"],
+  "talk_mode": "open",
   "input_device": null,
   "output_device": null,
   "output_gain": 1.0,

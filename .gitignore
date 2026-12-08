@@ -6,3 +6,9 @@ logs/
 # runtime
 .venv/
 __pycache__/
+
+# builds
+app/bin/
+app/obj/
+build/
+dist/

@@ -15,6 +15,7 @@ from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKCli
 from claude_agent_sdk.types import StreamEvent
 
 from . import analysis as an
+from .claude_cli import find_cli
 from .config import CFG, DEFAULT_RULES, DATA, DRIVER, ENGINEER, LANG, LANG_NAMES, PREFS, PROMPTS, ROOT, RULES, load_rules, log
 from .telemetry import Telemetry
 from .voice import Mouth
@@ -33,7 +34,7 @@ class Session:
     def __init__(self, name, system_prompt, model, tools=(), mcp=None, allowed=()):
         self.name = name
         self.opts = ClaudeAgentOptions(
-            cwd=str(ENGINEER), system_prompt=system_prompt, setting_sources=[], model=model,
+            cwd=str(ENGINEER), cli_path=find_cli(), system_prompt=system_prompt, setting_sources=[], model=model,
             effort=CFG.get("effort", "low"), thinking={"type": "disabled"},
             include_partial_messages=True, tools=None if tools is None else list(tools),
             allowed_tools=list(allowed), permission_mode="acceptEdits", mcp_servers=mcp or {},

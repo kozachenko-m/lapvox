@@ -5,10 +5,13 @@
   python -m bridge --devices    list audio devices
   python -m bridge --say "..."  speak one sentence (TTS check)
   python -m bridge --listen     print what the microphone hears (STT check), no Claude
+  python -m bridge --probe      JSON for the app window: Claude Code status, audio devices, languages
+  python -m bridge --capture-button   JSON of the next wheel button pressed (to assign push to talk)
 """
 import argparse
 import asyncio
 import ctypes
+import json
 import os
 import sys
 
@@ -20,6 +23,8 @@ def main():
     ap.add_argument("--say")
     ap.add_argument("--lang", default=None)
     ap.add_argument("--listen", action="store_true")
+    ap.add_argument("--probe", action="store_true", help="print what the app needs to know as JSON and exit")
+    ap.add_argument("--capture-button", action="store_true", help="print the next wheel button pressed as JSON")
     a = ap.parse_args()
 
     try:  # stay out of the sim's way: BELOW_NORMAL priority for this process and its children
@@ -38,13 +43,42 @@ def main():
         import sounddevice as sd
         print(sd.query_devices())
         return
+    if a.probe:
+        print(json.dumps(probe(), ensure_ascii=False))
+        return
+    if a.capture_button:
+        from .buttons import capture
+        print(json.dumps(capture(), ensure_ascii=False))
+        return
     asyncio.run(run(a))
 
 
+def probe() -> dict:
+    """For the app window: is Claude Code usable from here, and which audio devices and languages exist."""
+    from . import claude_cli
+    from .config import CFG
+    out = {"claude": claude_cli.status(), "inputs": [], "outputs": [], "languages": sorted(CFG.get("voices", {}))}
+    try:
+        import sounddevice as sd
+        devs = sd.query_devices()
+        api = sd.default.hostapi if sd.default.hostapi >= 0 else 0
+        for d in devs:                                  # the default API (MME) cuts names at 31 characters:
+            if d["hostapi"] != api or "Sound Mapper" in d["name"]:
+                continue
+            full = next((o["name"] for o in devs if o["hostapi"] != api and o["name"].startswith(d["name"])),
+                        d["name"])                      # show the full name, keep the short one as the id
+            for kind in ("input", "output"):
+                if d["max_%s_channels" % kind] > 0:
+                    out[kind + "s"].append({"id": d["name"], "name": full})
+    except Exception:
+        pass
+    return out
+
+
 async def run(a):
-    from .config import ELEVEN_KEY, LANG, log
+    from .config import ELEVEN_KEY, LANG, PIDFILE, log
     if not ELEVEN_KEY and not a.text:
-        sys.exit("ELEVENLABS_API_KEY is missing: run start.ps1, it asks for the key and saves it")
+        sys.exit("ELEVENLABS_API_KEY is missing: paste it in the Race Engineer app")
 
     if a.say:
         from .voice import Mouth
@@ -65,6 +99,7 @@ async def run(a):
         return
 
     from .coach import Coach
+    PIDFILE.write_text(str(os.getpid()))
     coach = Coach(voice=not a.text)
     coach.tel.start()
     tasks = [asyncio.create_task(coach.radio.run()), asyncio.create_task(coach.writer.run()),
@@ -94,6 +129,7 @@ async def run(a):
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        PIDFILE.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

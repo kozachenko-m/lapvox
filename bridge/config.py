@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent       # the code: nothing about a driver, car or track lives here
@@ -25,6 +26,7 @@ DATA = Path(os.environ.get("RACE_ENGINEER_HOME") or documents() / "RaceEngineer"
 ENGINEER = DATA / "engineer"          # cwd of the Claude sessions: everything Claude may edit lives here
 TRACKS = ENGINEER / "tracks"          # corner maps, reference and rival laps, built from telemetry
 LOGS = DATA / "logs"
+PIDFILE = DATA / "bridge.pid"         # written by the running coach, read by the app
 RULES = ENGINEER / "rules.json"
 PREFS = ENGINEER / "prefs.md"
 
@@ -82,10 +84,11 @@ def setup_logging() -> logging.Logger:
         fmt = logging.Formatter("%(asctime)s %(levelname).1s %(message)s", "%H:%M:%S")
         fh = logging.FileHandler(LOGS / "bridge.log", encoding="utf-8")
         fh.setFormatter(fmt)
-        sh = logging.StreamHandler()
-        sh.setFormatter(fmt)
         log.addHandler(fh)
-        log.addHandler(sh)
+        if sys.stderr is not None:                  # the packaged app has no console
+            sh = logging.StreamHandler()
+            sh.setFormatter(fmt)
+            log.addHandler(sh)
     return log
 
 

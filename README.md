@@ -35,33 +35,33 @@ your braking point, and never while you are braking, cornering, off track, in tr
 
 ## What you need
 
-- Windows with **iRacing**
-- **Python 3.12** or newer
-- A **Claude** subscription (the bridge runs two Claude Code sessions on your login)
+- Windows 10 or 11 with **iRacing**
+- **Claude Code** with a Claude subscription (the coach runs two Claude Code sessions on your login). The
+  app checks for it and installs it for you if it is missing.
 - An **ElevenLabs** API key (speech-to-text and text-to-speech)
 - A microphone and headphones (a VR headset works as both)
 
+Nothing else. Python and .NET are inside the app.
+
 ## Setup
 
-```powershell
-git clone https://github.com/kozachenko-m/race-engineer.git
-cd race-engineer
-.\start.ps1
-```
+1. Download `RaceEngineer-win-x64` from the latest [build](../../actions/workflows/build.yml) or
+   [release](../../releases), unzip it anywhere and run `RaceEngineer.exe`.
+2. **Claude Code**: if the check is red, press *Install*, then *Sign in*.
+3. **ElevenLabs API key**: paste the key and press *Save*. A restricted key with *Text to Speech*,
+   *Speech to Text* and *Voices: read* is enough.
+4. When both checks are green, press **Start coach**.
 
-That is all. On the first run `start.ps1` sets the PC up by itself:
-
-1. creates a Python environment and installs the packages,
-2. opens the Claude login in your browser,
-3. asks for your ElevenLabs API key once. A restricted key with *Text to Speech*, *Speech to Text* and
-   *Voices: read* is enough.
+The same window holds the few settings worth a click: language, how much it talks, microphone and
+headphones, always listening or push to talk (with any button on your wheel), and whether pit commands are
+sent to the sim. Everything else you say to the engineer.
 
 Then start iRacing. The engineer greets you when it is on the radio and picks up your name, car and track
 from the sim. Drive one clean lap (no off-track, no pit lane): that lap becomes your reference and the
 coaching starts. Nothing about any track or car ships with the code. It measures every track from your own
 laps.
 
-To check sound before you drive: `.\start.ps1 --say "Radio check"` and `.\start.ps1 --listen`.
+To check sound before you drive, press *Radio check* in the app.
 
 ## Things to say
 
@@ -83,15 +83,17 @@ To check sound before you drive: `.\start.ps1 --say "Radio check"` and `.\start.
 
 ## Settings
 
-Defaults live in `config.json`. Put your own values in `Documents\RaceEngineer\config.json`: only the
-keys you want to change. It overrides the defaults and survives updates of the code.
+The app writes your choices to `Documents\RaceEngineer\config.json`. You can edit that file by hand too:
+only the keys you want to change. It overrides the defaults in `config.json` and survives updates.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `language` | `"en"` | Language it starts in and returns to |
 | `voices` | en, uk | ElevenLabs voice id per language |
 | `stt_language` | `""` | Pin speech recognition to one language. Empty means auto-detect |
-| `input_device` / `output_device` | `null` | Part of a device name from `.\start.ps1 --devices`. `null` is the Windows default |
+| `talk_mode` | `"open"` | `"open"` listens all the time, `"ptt"` only while the push-to-talk button is held |
+| `ptt_device` / `ptt_guid` / `ptt_button` | none | The push-to-talk button. Assign it in the app |
+| `input_device` / `output_device` | `null` | Part of a device name. `null` is the Windows default |
 | `pit_dry_run` | `true` | Pit commands are spoken but not sent. Set `false` to send them to the sim |
 | `proactive` | `true` | Cues without being asked |
 | `after_corner` | `true` | Remarks right after a corner |
@@ -100,18 +102,36 @@ keys you want to change. It overrides the defaults and survives updates of the c
 | `barge_in` | `false` | Your voice interrupts the engineer. Use only with closed headphones |
 | `radio_model` / `writer_model` | `"sonnet"` | Claude model for each session |
 
-Other modes: `.\start.ps1 --text` runs without audio so you can type phrases, and `.\start.ps1 --devices`
-lists audio devices.
-
 ## Where things live
 
-The code folder holds only code and the two prompts:
-
 ```
-bridge/        the Python bridge: telemetry, lap maths, voice, Claude sessions
+app/           the window: a native WinUI 3 app (C#). Checks, Start / Stop, settings.
+bridge/        the coach: telemetry, lap maths, voice, Claude sessions (Python)
 engineer/      RADIO.md and WRITER.md, the two prompts. Edit them to change how it talks.
 tests/         offline checks that run on .ibt files, and live checks against the sim
+build.ps1      builds everything into dist\RaceEngineer
 ```
+
+The window starts the coach as a separate process and reads its log, so the two never take each other down.
+
+## Build it yourself
+
+You need Python 3.12+ and the .NET 9 SDK.
+
+```powershell
+git clone https://github.com/kozachenko-m/race-engineer.git
+```
+
+```powershell
+.uild.ps1
+```
+
+The app lands in `dist\RaceEngineer`. GitHub Actions runs the same script on every push
+(`.github/workflows/build.yml`) and keeps the folder as an artifact.
+
+To work on the coach without building, `.\start.ps1` runs it straight from the source with a console.
+`.\start.ps1 --text` runs without audio so you can type phrases, `--devices` lists audio devices, `--listen`
+prints what the microphone hears. `dotnet run --project app` opens the window against the source checkout.
 
 Everything about you and your driving stays on your PC in `Documents\RaceEngineer`:
 
@@ -151,8 +171,8 @@ noticeable part of a small monthly plan, so watch your usage for the first few s
 
 | Problem | Try |
 |---|---|
-| No greeting at start | `.\start.ps1 --say "test"`, then check `output_device` |
-| It does not hear you | `.\start.ps1 --listen`, then check `input_device` and `logs\bridge.log` in the data folder (mic level is logged every 30 s) |
+| No greeting at start | Press *Radio check* in the app, then check the *Headphones* setting |
+| It does not hear you | Check the *Microphone* setting, then `logs\bridge.log` in the data folder (mic level is logged every 30 s) |
 | Your language is recognised as another one | Set `stt_language`, for example `"en"` |
 | No coaching yet | It needs one clean lap for the reference. Ask "do you have a reference lap?" |
 | Pit commands do nothing | `pit_dry_run` is `true` by default |
