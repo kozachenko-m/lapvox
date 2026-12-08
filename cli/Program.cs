@@ -6,6 +6,7 @@
 //   coach run                    the full coach: microphone, voice, telemetry (what the window's Start does)
 //   coach say "..." [lang]       speak one sentence (TTS check)
 //   coach listen                 print what the microphone hears (STT check), no agent
+//   coach vad <file.wav>         the voice gate on a 16 kHz mono wav: chance of speech per 100 ms, as digits 0-9
 //   coach capture-button         JSON of the next wheel button pressed
 //   coach replay <file.ibt> [speed]   feed a recording through the telemetry pipeline (0 = as fast as possible)
 //   coach live [seconds]           the same from the running sim, with the state once a second
@@ -38,6 +39,18 @@ switch (cmd)
         Log.Console = true;
         try { await CoachHost.Listen(stop.Token); } catch (OperationCanceledException) { }
         return 0;
+
+    case "vad":
+    {
+        // probability of speech per 100 ms of a 16 kHz mono 16-bit wav: a check of the voice gate without a microphone
+        var wav = File.ReadAllBytes(args[1]).AsSpan(44).ToArray();
+        using var vad = new SpeechDetector();
+        var line = new StringBuilder();
+        for (var at = 0; at + 3200 <= wav.Length; at += 3200)
+            line.Append((int)Math.Min(9, vad.Feed(wav[at..(at + 3200)]) * 10));
+        Console.WriteLine(line);
+        return 0;
+    }
 
     case "capture-button":
         var hit = Controllers.Capture();

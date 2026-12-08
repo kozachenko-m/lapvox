@@ -85,6 +85,9 @@ only the keys you want to change. It overrides the defaults in `config.json` and
 | `voices` | en, uk | ElevenLabs voice id per language |
 | `stt_language` | `""` | Pin speech recognition to one language. Empty means auto-detect |
 | `talk_mode` | `"open"` | `"open"` listens all the time, `"ptt"` only while the push-to-talk button is held |
+| `stt_gate` | `true` | Send the microphone to ElevenLabs only while somebody speaks: a local voice detector (Silero VAD) with an open microphone, the button with push to talk. `false` streams all the time, silence included, and every second of it is billed |
+| `stt_gate_speech` | `0.5` | How sure the detector has to be that it hears a voice, 0 to 1. Raise it if noise opens the link, lower it if quiet speech is missed. The log prints the highest value of the last 30 s as `speech` |
+| `stt_gate_hold_secs` | `2.0` | How long after the last word the link stays open |
 | `ptt_device` / `ptt_guid` / `ptt_button` | none | The push-to-talk button. Assign it in the app |
 | `input_device` / `output_device` | `null` | Part of a device name. `null` is the Windows default |
 | `pit_dry_run` | `true` | Pit commands are spoken but not sent. Set `false` to send them to the sim |

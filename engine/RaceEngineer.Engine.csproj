@@ -10,6 +10,7 @@
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
     <PackageReference Include="Vortice.DirectInput" Version="3.8.3" />
   </ItemGroup>
@@ -17,6 +18,7 @@
     <!-- Defaults and prompts travel with the engine; nothing about a driver, car or track lives here. -->
     <Content Include="..\config.json" Link="config.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\engineer\RADIO.md" Link="engineer\RADIO.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Voice\models\silero_vad.onnx" Link="models\silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\engineer\WRITER.md" Link="engineer\WRITER.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

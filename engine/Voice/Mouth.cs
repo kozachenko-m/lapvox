@@ -41,7 +41,9 @@ public static class Audio
             }
             Log.Warn($"audio device '{name}' not found, using default");
         }
-        return en.GetDefaultAudioEndpoint(flow, flow == DataFlow.Render ? Role.Console : Role.Communications);
+        // the device Windows Settings shows as the default one. The separate "default communications
+        // device" is easy to leave on a headset that is not connected, which records pure silence.
+        return en.GetDefaultAudioEndpoint(flow, Role.Console);
     }
 }
 
