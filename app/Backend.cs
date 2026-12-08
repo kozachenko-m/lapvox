@@ -183,7 +183,7 @@ public class Backend
         }
     }
 
-    // ---- settings: defaults ship with the engine, the user's changes live in Documents\RaceEngineer\config.json
+    // ---- settings: defaults ship with the engine, the user's changes live in Documents\LapVox\config.json
 
     private static JsonObject ReadJson(string path)
     {

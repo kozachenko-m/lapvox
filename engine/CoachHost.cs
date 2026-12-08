@@ -52,7 +52,7 @@ public sealed class CoachHost
     public static async Task Say(string text, string? lang = null)
     {
         var cfg = Settings.Load();
-        if (cfg.ElevenKey == "") throw new InvalidOperationException("ELEVENLABS_API_KEY is missing: paste it in the Race Engineer app");
+        if (cfg.ElevenKey == "") throw new InvalidOperationException("ELEVENLABS_API_KEY is missing: paste it in the LapVox app");
         using var mouth = new Mouth(cfg);
         using var cts = new CancellationTokenSource();
         var run = mouth.Run(cts.Token);
@@ -118,7 +118,7 @@ public sealed class CoachHost
     {
         var cfg = Settings.Load();
         if (_voice && cfg.ElevenKey == "")
-            throw new InvalidOperationException("ELEVENLABS_API_KEY is missing: paste it in the Race Engineer app");
+            throw new InvalidOperationException("ELEVENLABS_API_KEY is missing: paste it in the LapVox app");
         try
         {
             // stay out of the sim's way: this process and the agent processes it starts run below normal priority

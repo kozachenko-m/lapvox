@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The Race Engineer window: a native WinUI 3 app. Self-contained, so the user needs no .NET runtime. -->
+  <!-- The LapVox window: a native WinUI 3 app. Self-contained, so the user needs no .NET runtime. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>RaceEngineer</RootNamespace>
-    <AssemblyName>RaceEngineer</AssemblyName>
+    <AssemblyName>LapVox</AssemblyName>
     <Version>0.2.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
