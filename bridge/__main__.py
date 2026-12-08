@@ -50,14 +50,24 @@ def main():
         from .buttons import capture
         print(json.dumps(capture(), ensure_ascii=False))
         return
-    asyncio.run(run(a))
+    try:
+        asyncio.run(run(a))
+    except Exception:
+        from .config import log
+        log.exception("the coach stopped on an error")      # the app shows errors from the log
+        raise
 
 
 def probe() -> dict:
     """For the app window: is Claude Code usable from here, and which audio devices and languages exist."""
     from . import claude_cli
     from .config import CFG
-    out = {"claude": claude_cli.status(), "inputs": [], "outputs": [], "languages": sorted(CFG.get("voices", {}))}
+    out = {"claude": claude_cli.status(), "inputs": [], "outputs": [], "languages": sorted(CFG.get("voices", {})),
+           "engine_error": ""}
+    try:                                        # everything the coach needs can be loaded (a packaging check)
+        from . import coach  # noqa: F401
+    except Exception as e:
+        out["engine_error"] = "%s: %s" % (type(e).__name__, e)
     try:
         import sounddevice as sd
         devs = sd.query_devices()

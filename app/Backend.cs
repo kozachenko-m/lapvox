@@ -14,7 +14,8 @@ public record ClaudeStatus(bool Found, string Path, string Version, bool LoggedI
     public bool Ok => Found && LoggedIn && Error == "";
 }
 
-public record Probe(ClaudeStatus Claude, List<Device> Inputs, List<Device> Outputs, List<string> Languages);
+public record Probe(ClaudeStatus Claude, List<Device> Inputs, List<Device> Outputs, List<string> Languages,
+    string EngineError);
 
 public record KeyCheck(bool Ok, string Note);
 
@@ -100,7 +101,8 @@ public class Backend
             return new Probe(
                 new ClaudeStatus((bool)c["found"]!, (string?)c["path"] ?? "", (string?)c["version"] ?? "",
                     (bool)c["logged_in"]!, (string?)c["error"] ?? ""),
-                Devs("inputs"), Devs("outputs"), j["languages"]!.AsArray().Select(l => (string)l!).ToList());
+                Devs("inputs"), Devs("outputs"), j["languages"]!.AsArray().Select(l => (string)l!).ToList(),
+                (string?)j["engine_error"] ?? "");
         }
         catch
         {

@@ -52,7 +52,8 @@ jobs:
         run: |
           $json = & dist/RaceEngineer/engine/coach.exe --probe
           if ($LASTEXITCODE -ne 0) { throw "coach.exe --probe failed" }
-          $json | ConvertFrom-Json | Out-Null
+          $probe = $json | ConvertFrom-Json
+          if ($probe.engine_error) { throw "the packaged coach cannot load: $($probe.engine_error)" }
           if (-not (Test-Path dist/RaceEngineer/RaceEngineer.exe)) { throw "RaceEngineer.exe is missing" }
 
       - uses: actions/upload-artifact@v7

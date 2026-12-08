@@ -27,6 +27,12 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
     --add-data "$root\config.json;." --add-data "$root\engineer;engineer" `
     --exclude-module tkinter --log-level WARN (Join-Path $root "coach_main.py")
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+# Extensions built for the stable ABI of Python 3.15 (cryptography is one) import python3t.dll. A normal
+# Python resolves that name itself; PyInstaller does not ship it yet, so add the stable-ABI DLL by hand.
+$base = & $py -c "import sys; print(sys.base_prefix)"
+foreach ($name in "python3.dll", "python3t.dll") {
+    Copy-Item (Join-Path $base "python3.dll") (Join-Path $work "engine-dist\coach\_internal\$name") -Force
+}
 
 # 3. The window: a self-contained WinUI 3 app
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
