@@ -12,6 +12,9 @@ namespace RaceEngineer.Engine.Voice;
 /// Microphone to ElevenLabs Scribe realtime (the server's VAD commits each phrase) to (text, language).
 /// Half duplex by default: while the engineer speaks the microphone is replaced by silence, so he never
 /// hears himself. With "barge_in": true (closed headphones) speech from the driver stops playback instead.
+/// A local gate keeps the link closed while nobody speaks ("stt_gate"): ElevenLabs bills every second
+/// of an open session, silence included, so audio leaves the PC only from just before a phrase until
+/// shortly after it. With an open microphone a local voice detector decides; with push to talk, the button.
 /// </summary>
 public sealed class Ears
 {
@@ -39,6 +42,11 @@ public sealed class Ears
     private (string Text, CancellationTokenSource Timer)? _pending;
     private int _peak, _loud;                             // speech-level chunks sent since the server last said anything
     private double _levelAt = Clock.Now, _rxAt;
+    private SpeechDetector? _vad;                         // the gate of an open microphone
+    private double _voiceAt, _commitAt;                   // last chunk with a voice in it; last commit we forced
+    private float _speech;                                // highest probability of speech since the last level line
+    private int _voiced;                                  // chunks in a row with a voice in them
+    private int _sent;                                    // chunks streamed since the last level line in the log
 
     public Ears(Settings cfg, Mouth? mouth, Action<string, string> onPhrase, Action<string>? onPartial = null)
     {
@@ -77,10 +85,37 @@ public sealed class Ears
                   string.Join("&", query.Select(q => $"{q.Item1}={Uri.EscapeDataString(q.Item2)}"));
         var silence = Convert.ToBase64String(new byte[Audio.InRate / 10 * 2]);
         var backoff = 1.0;
+        var gate = _cfg.Bool("stt_gate", true);
+        var hold = _cfg.Num("stt_gate_hold_secs", 2.0);
+        var lead = new Queue<byte[]>();                      // the half second before the gate opened: the start of the first word
+        if (gate && _ptt is null)
+        {
+            try { _vad = new SpeechDetector(); }
+            catch (Exception e)
+            {
+                Log.Warn($"voice detector did not load ({e.Message}): the microphone streams all the time");
+                gate = false;
+            }
+        }
+        if (gate) Log.Info("STT gate on: the link opens only while somebody speaks");
         while (!ct.IsCancellationRequested)
         {
             try
             {
+                lead.Clear();
+                while (gate)
+                {
+                    var chunk = await _mic.Reader.ReadAsync(ct);
+                    var h = Hear(chunk);
+                    if (h.Muted)
+                    {
+                        lead.Clear();
+                        continue;
+                    }
+                    lead.Enqueue(chunk);
+                    while (lead.Count > 5) lead.Dequeue();
+                    if (h.Voice) break;
+                }
                 using var ws = new ClientWebSocket();
                 ws.Options.SetRequestHeader("xi-api-key", _cfg.ElevenKey);
                 await ws.ConnectAsync(new Uri(url), ct);
@@ -90,26 +125,26 @@ public sealed class Ears
                 (_loud, _partial) = (0, ("", connectedAt));
                 using var linkCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var recv = Receive(ws, linkCts.Token);
-                var wasTalking = false;
+                var wasTalking = _ptt is not null && lead.Count > 0;
+                Task Send(string audio, bool commit)
+                {
+                    _sent++;
+                    var msg = new JsonObject
+                    {
+                        ["message_type"] = "input_audio_chunk", ["commit"] = commit, ["sample_rate"] = Audio.InRate,
+                        ["audio_base_64"] = audio,
+                    };
+                    return ws.SendAsync(Encoding.UTF8.GetBytes(msg.ToJsonString()), WebSocketMessageType.Text, true, ct);
+                }
                 try
                 {
+                    foreach (var early in lead) await Send(Convert.ToBase64String(early), false);
                     while (!recv.IsCompleted)
                     {
                         var chunk = await _mic.Reader.ReadAsync(ct);
                         while (_mic.Reader.Count > 30 && _mic.Reader.TryRead(out var newer)) chunk = newer;   // never fall behind real time
-                        var bargeIn = _cfg.Bool("barge_in", false);
-                        var muted = !Enabled || (_mouth is { Speaking: true } && !bargeIn);
-                        var talking = _ptt?.Open ?? true;
-                        if (_ptt is not null) muted = !Enabled || !talking;   // the button decides, even over the engineer
+                        var (muted, talking, pk, _) = Hear(chunk);
                         var now = Clock.Now;
-                        var pk = 0;
-                        for (var i = 0; i + 1 < chunk.Length; i += 16) pk = Math.Max(pk, Math.Abs((int)BitConverter.ToInt16(chunk, i)));
-                        _peak = Math.Max(_peak, pk);
-                        if (now - _levelAt > 30)
-                        {
-                            Log.Info($"mic peak {_peak} (last 30 s), partial='{Head(_partial.Text, 60)}'");
-                            (_levelAt, _peak) = (now, 0);
-                        }
                         // the link can go deaf without closing: audio goes out, nothing comes back
                         if (!muted && pk > 1500) _loud++;
                         if (_loud >= 30 && now - _rxAt > 6 && now - connectedAt > 20)
@@ -124,17 +159,23 @@ public sealed class Ears
                         var force = _cfg.Bool("stt_force_commit", false) && _partial.Text != "" && now - _partial.At > 3.0;
                         if (_ptt is not null && wasTalking && !talking && _partial.Text != "") force = true;   // button released
                         wasTalking = talking;
+                        // the gate closes once the voice has been gone for a while and the server owes us nothing:
+                        // no phrase half heard, no committed phrase still waiting for its language
+                        if (gate && now - Math.Max(_voiceAt, connectedAt) > hold && _pending is null && now - _commitAt > 1.5)
+                        {
+                            if (_partial.Text == "")
+                            {
+                                Log.Info($"STT idle: link closed after {now - connectedAt:0} s");
+                                break;
+                            }
+                            if (now - _partial.At > 3.0) force = true;   // the server VAD never closed the phrase
+                        }
                         if (force)
                         {
                             Log.Info("STT forced commit: " + _partial.Text);
-                            _partial = ("", now);
+                            (_partial, _commitAt) = (("", now), now);
                         }
-                        var msg = new JsonObject
-                        {
-                            ["message_type"] = "input_audio_chunk", ["commit"] = force, ["sample_rate"] = Audio.InRate,
-                            ["audio_base_64"] = muted ? silence : Convert.ToBase64String(chunk),
-                        };
-                        await ws.SendAsync(Encoding.UTF8.GetBytes(msg.ToJsonString()), WebSocketMessageType.Text, true, ct);
+                        await Send(muted ? silence : Convert.ToBase64String(chunk), force);
                     }
                     if (recv.IsCompleted) await recv;                // surface its error, if any
                 }
@@ -156,6 +197,39 @@ public sealed class Ears
             }
         }
         _ptt?.Dispose();
+        _vad?.Dispose();
+    }
+
+    /// <summary>
+    /// One microphone chunk: is the microphone muted, is the button held, how loud is it, is somebody speaking.
+    /// With push to talk the button is the gate. With an open microphone the voice detector is.
+    /// </summary>
+    private (bool Muted, bool Talking, int Peak, bool Voice) Hear(byte[] chunk)
+    {
+        var muted = !Enabled || (_mouth is { Speaking: true } && !_cfg.Bool("barge_in", false));
+        var talking = _ptt?.Open ?? true;
+        if (_ptt is not null) muted = !Enabled || !talking;   // the button decides, even over the engineer
+        var now = Clock.Now;
+        var pk = 0;
+        for (var i = 0; i + 1 < chunk.Length; i += 16) pk = Math.Max(pk, Math.Abs((int)BitConverter.ToInt16(chunk, i)));
+        _peak = Math.Max(_peak, pk);
+        if (now - _levelAt > 30)
+        {
+            Log.Info($"mic peak {_peak}, speech {_speech:0.00}, streamed {_sent / 10.0:0} s (last 30 s), partial='{Head(_partial.Text, 60)}'");
+            (_levelAt, _peak, _sent, _speech) = (now, 0, 0, 0);
+        }
+        var voice = false;
+        if (!muted && _ptt is not null) voice = true;
+        else if (!muted && _vad is not null)
+        {
+            var p = _vad.Feed(chunk);
+            _speech = Math.Max(_speech, p);
+            _voiced = p >= _cfg.Num("stt_gate_speech", 0.5) ? _voiced + 1 : 0;
+            voice = _voiced >= 2;                            // 200 ms of voice: a cough or a single syllable of noise is not a phrase
+        }
+        else _voiced = 0;
+        if (voice) _voiceAt = now;
+        return (muted, talking, pk, voice);
     }
 
     private static string Head(string s, int n) => s.Length > n ? s[..n] : s;
@@ -255,7 +329,9 @@ public sealed class Microphone : IDisposable
     public Microphone(string? deviceName, Action<byte[]> onChunk)
     {
         _onChunk = onChunk;
-        _capture = new WasapiCapture(Audio.Find(deviceName, DataFlow.Capture), true, 50);
+        var device = Audio.Find(deviceName, DataFlow.Capture);
+        Log.Info($"microphone: {device.FriendlyName}");
+        _capture = new WasapiCapture(device, true, 50);
         var f = _capture.WaveFormat;
         (_rate, _channels, _bytesPerSample) = (f.SampleRate, f.Channels, f.BitsPerSample / 8);
         _float = f.Encoding == WaveFormatEncoding.IeeeFloat ||
