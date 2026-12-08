@@ -4,7 +4,7 @@
 #   .\build.ps1            build
 #   .\build.ps1 -Zip       build and make dist\RaceEngineer-win-x64.zip
 #
-# Needs on the build machine: Python 3.12+ and the .NET 9 SDK.
+# Needs on the build machine: Python 3.15 and the .NET 11 SDK.
 param([switch]$Zip, [string]$Version)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -13,7 +13,10 @@ $work = Join-Path $root "build"
 
 # 1. Python environment with the coach's packages and PyInstaller
 $py = Join-Path $root ".venv\Scripts\python.exe"
-if (-not (Test-Path $py)) { python -m venv (Join-Path $root ".venv") }
+if (-not (Test-Path $py)) {
+    if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -m venv (Join-Path $root ".venv") }   # newest installed
+    else { python -m venv (Join-Path $root ".venv") }
+}
 & $py -m pip install --quiet --disable-pip-version-check -r (Join-Path $root "requirements.txt") pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 

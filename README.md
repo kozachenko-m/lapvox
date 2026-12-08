@@ -116,7 +116,7 @@ The window starts the coach as a separate process and reads its log, so the two 
 
 ## Build it yourself
 
-You need Python 3.12+ and the .NET 9 SDK.
+You need Python 3.15 and the .NET 11 SDK.
 
 ```powershell
 git clone https://github.com/kozachenko-m/race-engineer.git

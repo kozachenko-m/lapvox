@@ -16,7 +16,7 @@ if (-not (Test-Path $py)) {
         if (Get-Command $c[0] -ErrorAction SilentlyContinue) { $base = $c; break }
     }
     if (-not $base) {
-        Write-Host "Python 3.12 or newer is needed. Install it with:  winget install Python.Python.3.12" -ForegroundColor Yellow
+        Write-Host "Python 3.15 is needed. Install it with:  winget install Python.Python.3.15" -ForegroundColor Yellow
         exit 1
     }
     $rest = @($base | Select-Object -Skip 1) + @("-m", "venv", ".venv")
