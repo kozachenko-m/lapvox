@@ -4,105 +4,41 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using RaceEngineer.Engine;
+using RaceEngineer.Engine.Agents;
+using RaceEngineer.Engine.Voice;
 
 namespace RaceEngineer;
 
-public record Device(string Id, string Name);
-
-public record ClaudeStatus(bool Found, string Path, string Version, bool LoggedIn, string Error)
-{
-    public bool Ok => Found && LoggedIn && Error == "";
-}
-
-public record Probe(ClaudeStatus Claude, List<Device> Inputs, List<Device> Outputs, List<string> Languages,
-    string EngineError);
+public record Probe(AgentStatus Claude, List<AudioDevice> Inputs, List<AudioDevice> Outputs, List<string> Languages);
 
 public record KeyCheck(bool Ok, string Note);
 
 /// <summary>
-/// Everything the window does outside itself: the coach engine (the Python bridge, packaged next to the app),
+/// Everything the window does outside itself: the coach engine (RaceEngineer.Engine, in this process),
 /// the user's data folder, ElevenLabs. No UI code here.
 /// </summary>
 public class Backend
 {
-    public string DataDir { get; }
-    private readonly string _envFile, _localCfg, _logFile, _pidFile;
-    private readonly string _engineExe, _engineArgs, _engineCwd, _defaultsCfg;
-    private Process? _coach;
+    public string DataDir => Paths.Data;
+    private readonly string _envFile = Paths.EnvFile, _localCfg = Paths.LocalConfig, _defaultsCfg = Paths.DefaultConfig;
+    private readonly string _logFile = Path.Combine(Paths.Logs, "bridge.log");
+    private readonly object _gate = new();
+    private CoachHost? _coach;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     public const string KeysUrl = "https://elevenlabs.io/app/settings/api-keys";
     private const string InstallCommand = "irm https://claude.ai/install.ps1 | iex";   // Anthropic's installer
 
-    public Backend()
-    {
-        DataDir = Environment.GetEnvironmentVariable("RACE_ENGINEER_HOME") is { Length: > 0 } home
-            ? home
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "RaceEngineer");
-        Directory.CreateDirectory(DataDir);
-        _envFile = Path.Combine(DataDir, ".env");
-        _localCfg = Path.Combine(DataDir, "config.json");
-        _logFile = Path.Combine(DataDir, "logs", "bridge.log");
-        _pidFile = Path.Combine(DataDir, "bridge.pid");
-
-        // Packaged: engine\coach.exe sits next to the app. From a source checkout: the repo's own Python.
-        var packaged = Path.Combine(AppContext.BaseDirectory, "engine", "coach.exe");
-        if (File.Exists(packaged))
-        {
-            (_engineExe, _engineArgs, _engineCwd) = (packaged, "", Path.GetDirectoryName(packaged)!);
-            _defaultsCfg = Path.Combine(_engineCwd, "_internal", "config.json");
-            return;
-        }
-        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
-        {
-            if (!File.Exists(Path.Combine(d.FullName, "bridge", "__main__.py"))) continue;
-            _engineExe = Path.Combine(d.FullName, ".venv", "Scripts", "python.exe");
-            (_engineArgs, _engineCwd) = ("-m bridge", d.FullName);
-            _defaultsCfg = Path.Combine(d.FullName, "config.json");
-            return;
-        }
-        (_engineExe, _engineArgs, _engineCwd, _defaultsCfg) = (packaged, "", AppContext.BaseDirectory, "");
-    }
-
-    // ---- child processes
-
-    private ProcessStartInfo Engine(string args, bool visible = false)
-    {
-        var psi = new ProcessStartInfo(_engineExe, (_engineArgs + " " + args).Trim())
-        {
-            WorkingDirectory = _engineCwd, UseShellExecute = false, CreateNoWindow = !visible,
-        };
-        Clean(psi);
-        return psi;
-    }
-
     /// <summary>A Claude child must use its own login, not a session this app may have been started from.</summary>
-    private static void Clean(ProcessStartInfo psi)
-    {
-        foreach (var k in psi.Environment.Keys.Where(k =>
-                     k.StartsWith("ANTHROPIC_") || k.StartsWith("CLAUDE_CODE_") || k.StartsWith("CLAUDECODE")).ToList())
-            psi.Environment.Remove(k);
-    }
+    private static void Clean(ProcessStartInfo psi) => ClaudeCodeBackend.CleanEnvironment(psi);
 
     public async Task<Probe?> ProbeAsync()
     {
         try
         {
-            var psi = Engine("--probe");
-            psi.RedirectStandardOutput = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            using var p = Process.Start(psi)!;
-            var text = await p.StandardOutput.ReadToEndAsync();
-            await p.WaitForExitAsync();
-            var j = JsonNode.Parse(text)!;
-            var c = j["claude"]!;
-            List<Device> Devs(string k) => j[k]!.AsArray()
-                .Select(d => new Device((string)d!["id"]!, (string)d["name"]!)).ToList();
-            return new Probe(
-                new ClaudeStatus((bool)c["found"]!, (string?)c["path"] ?? "", (string?)c["version"] ?? "",
-                    (bool)c["logged_in"]!, (string?)c["error"] ?? ""),
-                Devs("inputs"), Devs("outputs"), j["languages"]!.AsArray().Select(l => (string)l!).ToList(),
-                (string?)j["engine_error"] ?? "");
+            var p = await Task.Run(() => CoachHost.Probe());
+            return new Probe(p.Agent, p.Inputs, p.Outputs, p.Languages);
         }
         catch
         {
@@ -115,18 +51,11 @@ public class Backend
     {
         try
         {
-            var psi = Engine("--capture-button");
-            psi.RedirectStandardOutput = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            using var p = Process.Start(psi)!;
-            var text = await p.StandardOutput.ReadToEndAsync();
-            await p.WaitForExitAsync();
-            return JsonNode.Parse(text) is JsonObject j
-                ? ((string)j["device"]!, (string)j["guid"]!, (int)j["button"]!)
-                : null;
+            return await Task.Run(() => Controllers.Capture());
         }
-        catch
+        catch (Exception e)
         {
+            Log.Error("cannot read the controllers", e);
             return null;
         }
     }
@@ -151,43 +80,30 @@ public class Backend
 
     // ---- the coach
 
-    public bool CoachRunning => CoachPid() != 0;
-
-    private int CoachPid()
-    {
-        if (_coach is { HasExited: false }) return _coach.Id;
-        try                                     // a coach started before this window, or from start.ps1
-        {
-            var pid = int.Parse(File.ReadAllText(_pidFile).Trim());
-            using var p = Process.GetProcessById(pid);
-            return p.HasExited ? 0 : pid;
-        }
-        catch
-        {
-            return 0;
-        }
-    }
+    public bool CoachRunning => _coach is { Running: true };
 
     public void StartCoach()
     {
-        if (!CoachRunning) _coach = Process.Start(Engine(""));
+        lock (_gate)
+        {
+            if (CoachRunning) return;
+            _coach = new CoachHost();
+            _coach.Start();
+        }
     }
 
     public void StopCoach()
     {
-        var pid = CoachPid();
-        if (pid != 0)                           // /T takes the Claude sessions down with it
-        {
-            using var k = Process.Start(new ProcessStartInfo("taskkill", $"/F /T /PID {pid}")
-                { UseShellExecute = false, CreateNoWindow = true });
-            k?.WaitForExit(5000);
-        }
-        try { File.Delete(_pidFile); } catch { }
-        _coach = null;
+        CoachHost? coach;
+        lock (_gate) (coach, _coach) = (_coach, null);
+        coach?.StopAsync().Wait(TimeSpan.FromSeconds(8));
     }
 
-    public void RadioCheck(string lang) =>
-        Process.Start(Engine($"--say \"Radio check. Loud and clear.\" --lang {lang}"))?.Dispose();
+    public void RadioCheck(string lang) => Task.Run(async () =>
+    {
+        try { await CoachHost.Say("Radio check. Loud and clear.", lang); }
+        catch (Exception e) { Log.Error("radio check failed", e); }
+    });
 
     public static bool IracingRunning()
     {

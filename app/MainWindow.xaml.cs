@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using RaceEngineer.Engine.Voice;
 using Windows.Graphics;
 
 namespace RaceEngineer;
@@ -46,7 +47,9 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
-        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        Controllers.Window = hwnd;          // DirectInput reads wheel buttons through this window
+        var scale = GetDpiForWindow(hwnd) / 96.0;
         AppWindow.Resize(new SizeInt32((int)(1180 * scale), (int)(800 * scale)));
 
         for (var i = 0; i < Phrases.Length; i++)
@@ -231,8 +234,7 @@ public sealed partial class MainWindow : Window
 
         // status and the main button
         var running = _b.CoachRunning;
-        var broken = _probe is { EngineError: not "" };            // a damaged install: the coach cannot load
-        var ready = claudeOk && keyOk && !broken;
+        var ready = claudeOk && keyOk;
         GoButton.IsEnabled = !_busy && (running || ready);
         GoButton.Content = running ? "Stop coach" : "Start coach";
         GoButton.Style = (Style)Application.Current.Resources[running ? "DefaultButtonStyle" : "AccentButtonStyle"];
@@ -241,7 +243,6 @@ public sealed partial class MainWindow : Window
             running ? ("On the radio", sim ? "Listening. Just talk."
                                            : "Waiting for iRacing. It greets you once you are in the car.")
             : ready ? ("Ready to race", "Both checks passed. Start the coach, then go drive.")
-            : broken ? ("The coach cannot start", "This copy of the app is damaged: " + _probe!.EngineError)
             : c is null || _key is null ? ("Checking…", "Looking for Claude Code and your ElevenLabs key.")
             : ("Finish setup", !claudeOk && !keyOk ? "Claude Code and an ElevenLabs key are both needed."
                 : !claudeOk ? "Claude Code needs attention below." : "Add your ElevenLabs key below.");
@@ -277,7 +278,7 @@ public sealed partial class MainWindow : Window
     private static void Select(ComboBox box, string tag) =>
         box.SelectedItem = box.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == tag) ?? box.Items.FirstOrDefault();
 
-    private static void FillDevices(ComboBox box, List<Device> devices, JsonNode? saved)
+    private static void FillDevices(ComboBox box, List<AudioDevice> devices, JsonNode? saved)
     {
         box.Items.Clear();
         box.Items.Add(new ComboBoxItem { Content = "Windows default", Tag = "" });
