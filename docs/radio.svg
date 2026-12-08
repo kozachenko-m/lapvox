@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" aria-label="Example radio traffic between the driver and the engineer during a lap">
+  <style>
+    .t { font-family: Segoe UI, Helvetica, Arial, sans-serif; }
+    .who { font-size: 13px; font-weight: 700; letter-spacing: 1.5px; }
+    .say { font-size: 19px; fill: #e6edf3; }
+    .tag { font-size: 13px; fill: #9da7b3; }
+    .me { fill: #1f6feb; }
+    .eng { fill: #21262d; stroke: #30363d; stroke-width: 1.5; }
+  </style>
+  <rect width="1200" height="560" rx="18" fill="#0d1117"/>
+  <text class="t" x="48" y="52" font-size="22" font-weight="700" fill="#f0f6fc">One lap on the radio</text>
+
+  <!-- left column: proactive -->
+  <text class="t tag" x="48" y="92">HE SPEAKS UP ON HIS OWN</text>
+
+  <rect class="eng" x="48" y="108" width="520" height="74" rx="14"/>
+  <text class="t who" x="68" y="134" fill="#ffb000">ENGINEER  ·  before the corner</text>
+  <text class="t say" x="68" y="164">Next, turn three: brake ten metres later.</text>
+
+  <rect class="eng" x="48" y="198" width="520" height="74" rx="14"/>
+  <text class="t who" x="68" y="224" fill="#ff8a70">ENGINEER  ·  right after the corner</text>
+  <text class="t say" x="68" y="254">Just now, turn six: late on the throttle.</text>
+
+  <rect class="eng" x="48" y="288" width="520" height="74" rx="14"/>
+  <text class="t who" x="68" y="314" fill="#56d364">ENGINEER  ·  when you nail it</text>
+  <text class="t say" x="68" y="344">Turn six: good, two tenths up. Keep that.</text>
+
+  <rect class="eng" x="48" y="378" width="520" height="74" rx="14"/>
+  <text class="t who" x="68" y="404" fill="#9da7b3">ENGINEER  ·  strategy</text>
+  <text class="t say" x="68" y="434">Fuel is two laps short. Add eight litres.</text>
+
+  <rect class="eng" x="48" y="468" width="520" height="56" rx="14"/>
+  <text class="t who" x="68" y="494" fill="#9da7b3">ENGINEER  ·  chequered flag</text>
+  <text class="t tag" x="68" y="514">position, best lap, incidents, one thing to keep, one to fix</text>
+
+  <!-- right column: you ask -->
+  <text class="t tag" x="632" y="92">YOU ASK, HE ANSWERS</text>
+
+  <rect class="me" x="760" y="108" width="392" height="46" rx="14"/>
+  <text class="t say" x="780" y="138">How much fuel to the end?</text>
+  <rect class="eng" x="632" y="162" width="440" height="46" rx="14"/>
+  <text class="t say" x="652" y="192">Eleven laps left, fuel for nine.</text>
+
+  <rect class="me" x="760" y="228" width="392" height="46" rx="14"/>
+  <text class="t say" x="780" y="258">Forty litres and four tyres.</text>
+  <rect class="eng" x="632" y="282" width="440" height="46" rx="14"/>
+  <text class="t say" x="652" y="312">Forty litres, four tyres, next stop.</text>
+
+  <rect class="me" x="760" y="348" width="392" height="46" rx="14"/>
+  <text class="t say" x="780" y="378">What the hell was that?</text>
+  <rect class="eng" x="632" y="402" width="520" height="66" rx="14"/>
+  <text class="t say" x="652" y="430">Car 14 missed his braking, hit car 7,</text>
+  <text class="t say" x="652" y="454">and car 7 collected you.</text>
+
+  <rect class="me" x="760" y="484" width="392" height="46" rx="14"/>
+  <text class="t say" x="780" y="514">Quiet for ten minutes.</text>
+</svg>

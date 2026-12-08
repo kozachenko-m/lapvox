@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" role="img" aria-label="Race Engineer: a voice race engineer and driving coach for iRacing">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5a36"/>
+      <stop offset="1" stop-color="#ffb000"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="1200" height="300" rx="18"/></clipPath>
+  </defs>
+  <rect width="1200" height="300" rx="18" fill="url(#bg)"/>
+  <!-- racing line through a chicane -->
+  <path clip-path="url(#card)" d="M520 330 C 640 250, 700 130, 820 150 S 960 250, 1040 180 S 1140 60, 1230 50" fill="none" stroke="#21262d" stroke-width="54" stroke-linecap="round"/>
+  <path clip-path="url(#card)" d="M520 330 C 640 250, 700 130, 820 150 S 960 250, 1040 180 S 1140 60, 1230 50" fill="none" stroke="url(#line)" stroke-width="4" stroke-dasharray="2 14" stroke-linecap="round"/>
+  <!-- brake / apex / throttle markers -->
+  <circle cx="670" cy="204" r="9" fill="#ff5a36"/>
+  <circle cx="945" cy="199" r="9" fill="#e6edf3"/>
+  <circle cx="1131" cy="92" r="9" fill="#3fb950"/>
+  <text x="700" y="252" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" fill="#ff8a70">brake</text>
+  <text x="945" y="252" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" fill="#c9d1d9">apex</text>
+  <text x="1131" y="140" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" fill="#56d364">throttle</text>
+  <!-- title -->
+  <text x="64" y="104" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="64" font-weight="700" fill="#f0f6fc">Race Engineer</text>
+  <text x="66" y="146" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="24" fill="#9da7b3">A voice race engineer and driving coach for iRacing</text>
+  <!-- sound wave -->
+  <g stroke="#ffb000" stroke-width="5" stroke-linecap="round">
+    <line x1="70" y1="196" x2="70" y2="212"/><line x1="84" y1="186" x2="84" y2="222"/>
+    <line x1="98" y1="176" x2="98" y2="232"/><line x1="112" y1="190" x2="112" y2="218"/>
+    <line x1="126" y1="182" x2="126" y2="226"/><line x1="140" y1="196" x2="140" y2="212"/>
+  </g>
+  <text x="162" y="212" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="20" font-style="italic" fill="#e6edf3">"Next, turn three: brake ten metres later."</text>
+</svg>

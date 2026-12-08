@@ -1,0 +1,26 @@
+{
+  "language": "en",
+  "voices": {
+    "en": "onwK4e9ZLuTAKqWW03F9",
+    "uk": "9Sj8ugvpK1DmcAXyvi3a"
+  },
+  "tts_model_live": "eleven_flash_v2_5",
+  "tts_model_clip": "eleven_flash_v2_5",
+  "tts_speed": 1.1,
+  "stt_model": "scribe_v2_realtime",
+  "stt_language": "",
+  "stt_silence_secs": 0.6,
+  "stt_keyterms": ["brake bias", "trail braking", "understeer", "oversteer", "apex", "undercut", "box", "pit", "fuel"],
+  "input_device": null,
+  "output_device": null,
+  "output_gain": 1.0,
+  "radio_model": "sonnet",
+  "writer_model": "sonnet",
+  "effort": "low",
+  "pit_dry_run": true,
+  "barge_in": false,
+  "proactive": true,
+  "after_corner": true,
+  "max_cues_per_lap": 3,
+  "min_loss_s": 0.12
+}

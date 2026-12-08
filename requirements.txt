@@ -1,0 +1,6 @@
+pyirsdk>=1.3.5
+claude-agent-sdk>=0.2.190
+websockets>=13
+sounddevice>=0.5
+numpy>=2.0
+httpx>=0.27

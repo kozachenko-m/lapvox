@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-label="How it works: microphone and iRacing telemetry go into the bridge, two Claude sessions write the words, ElevenLabs speaks them">
+  <style>
+    .t { font-family: Segoe UI, Helvetica, Arial, sans-serif; fill: #e6edf3; }
+    .h { font-size: 20px; font-weight: 700; }
+    .s { font-size: 15px; fill: #9da7b3; }
+    .l { font-size: 14px; fill: #9da7b3; }
+    .box { fill: #161b22; stroke: #30363d; stroke-width: 2; }
+    .arrow { fill: none; stroke: #8b949e; stroke-width: 2.5; marker-end: url(#a); }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="520" rx="18" fill="#0d1117"/>
+
+  <!-- inputs -->
+  <rect class="box" x="40" y="60" width="250" height="110" rx="12"/>
+  <text class="t h" x="64" y="100">Your voice</text>
+  <text class="t s" x="64" y="126">always-on mic, no push-to-talk</text>
+  <text class="t s" x="64" y="148">ElevenLabs realtime STT</text>
+
+  <rect class="box" x="40" y="350" width="250" height="110" rx="12"/>
+  <text class="t h" x="64" y="390">iRacing</text>
+  <text class="t s" x="64" y="416">official SDK, 60 Hz, read-only</text>
+  <text class="t s" x="64" y="438">+ pit service commands</text>
+
+  <!-- bridge -->
+  <rect x="380" y="40" width="440" height="440" rx="16" fill="#11161d" stroke="#ff5a36" stroke-width="2"/>
+  <text class="t h" x="404" y="78" style="fill:#ff8a70">The bridge (one Python process)</text>
+
+  <rect class="box" x="404" y="100" width="392" height="92" rx="10"/>
+  <text class="t h" x="424" y="134">Radio  ·  Claude session</text>
+  <text class="t s" x="424" y="160">answers what you ask; tools: pit, rivals,</text>
+  <text class="t s" x="424" y="180">incidents, telemetry, web, files</text>
+
+  <rect class="box" x="404" y="212" width="392" height="92" rx="10"/>
+  <text class="t h" x="424" y="246">Writer  ·  Claude session</text>
+  <text class="t s" x="424" y="272">pre-writes the cue for each corner while</text>
+  <text class="t s" x="424" y="292">you are still on the previous straight</text>
+
+  <rect class="box" x="404" y="324" width="392" height="132" rx="10"/>
+  <text class="t h" x="424" y="358">Lap maths  ·  plain code</text>
+  <text class="t s" x="424" y="384">corner map, reference lap, you-vs-ref per corner,</text>
+  <text class="t s" x="424" y="404">rival laps, fuel, crash traces</text>
+  <text class="t s" x="424" y="432" style="fill:#ffb000">decides WHEN to speak and WHAT data Claude sees</text>
+
+  <!-- output -->
+  <rect class="box" x="910" y="200" width="250" height="120" rx="12"/>
+  <text class="t h" x="934" y="240">Your headphones</text>
+  <text class="t s" x="934" y="266">ElevenLabs TTS, a native</text>
+  <text class="t s" x="934" y="288">voice per language</text>
+
+  <!-- arrows -->
+  <path class="arrow" d="M290 115 L398 140"/>
+  <text class="t l" x="300" y="104">phrases</text>
+  <path class="arrow" d="M290 405 L398 392"/>
+  <text class="t l" x="300" y="384">telemetry</text>
+  <path class="arrow" d="M600 324 L600 306"/>
+  <path class="arrow" d="M560 212 L560 194"/>
+  <path class="arrow" d="M796 146 L906 235"/>
+  <text class="t l" x="842" y="160">answers</text>
+  <path class="arrow" d="M796 258 L906 260"/>
+  <text class="t l" x="826" y="250">cues</text>
+  <path class="arrow" d="M404 440 L294 440"/>
+  <text class="t l" x="296" y="462">pit cmds</text>
+</svg>
