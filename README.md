@@ -41,7 +41,7 @@ your braking point, and never while you are braking, cornering, off track, in tr
 - An **ElevenLabs** API key (speech-to-text and text-to-speech)
 - A microphone and headphones (a VR headset works as both)
 
-Nothing else. Python and .NET are inside the app.
+Nothing else. .NET is inside the app.
 
 ## Setup
 
@@ -79,7 +79,7 @@ To check sound before you drive, press *Radio check* in the app.
 | "What was that? Who hit me?" | A reconstruction of the crash |
 | "What is the track temperature?" | Reads it from the sim |
 | "Quiet for ten minutes" / "No more tips" | Silence; it still answers questions |
-| "Shut down" | The bridge exits |
+| "Shut down" | The coach stops |
 
 ## Settings
 
@@ -106,32 +106,47 @@ only the keys you want to change. It overrides the defaults in `config.json` and
 
 ```
 app/           the window: a native WinUI 3 app (C#). Checks, Start / Stop, settings.
-bridge/        the coach: telemetry, lap maths, voice, Claude sessions (Python)
+engine/        the coach: telemetry, lap maths, voice, agent sessions (C#, no UI)
+cli/           a console for the same engine: text mode, replays of recorded sessions, checks
 engineer/      RADIO.md and WRITER.md, the two prompts. Edit them to change how it talks.
-tests/         offline checks that run on .ibt files, and live checks against the sim
 build.ps1      builds everything into dist\RaceEngineer
 ```
 
-The window starts the coach as a separate process and reads its log, so the two never take each other down.
+The coach runs inside the window's process, on its own threads. It has three seams, so that parts can be
+swapped without touching the rest:
+
+- `engine/Agents/` - the agent behind the engineer. `IAgentBackend` opens a long-lived session and streams
+  its answer; `ClaudeCode.cs` drives the Claude Code CLI. Another CLI (Codex, OpenCode, ...) is one more file.
+- `engine/Tools/` - what the engineer can do in the car. The tools are served to the agent as a local MCP
+  server, so any agent that speaks MCP gets them.
+- `engine/Sim/` - where telemetry comes from. `ISimFeed` is iRacing live, or a recorded `.ibt` played back.
 
 ## Build it yourself
 
-You need Python 3.15 and the .NET 11 SDK.
+You need the .NET 11 SDK.
 
 ```powershell
 git clone https://github.com/kozachenko-m/race-engineer.git
 ```
 
 ```powershell
-.uild.ps1
+.\build.ps1
 ```
 
 The app lands in `dist\RaceEngineer`. GitHub Actions runs the same script on every push
 (`.github/workflows/build.yml`), and every push to `main` becomes a release with the zip attached.
 
-To work on the coach without building, `.\start.ps1` runs it straight from the source with a console.
-`.\start.ps1 --text` runs without audio so you can type phrases, `--devices` lists audio devices, `--listen`
-prints what the microphone hears. `dotnet run --project app` opens the window against the source checkout.
+`dotnet run --project app` opens the window from the source checkout. To work on the coach without the
+window, `dotnet run --project cli -- <command>` runs the same engine in a console:
+
+| Command | What it does |
+|---|---|
+| `text` | No audio: type phrases, read the answers |
+| `text <file.ibt> [skip_s]` | The same, while a recorded session plays as if the sim were running |
+| `run` | The full coach with microphone and voice |
+| `replay <file.ibt>` | Feeds a recording through the telemetry pipeline and prints every corner and lap |
+| `offline <file.ibt>` | The lap maths on a recording, as JSON lines |
+| `say "..."`, `listen`, `probe`, `capture-button` | Voice, microphone, setup and wheel-button checks |
 
 Everything about you and your driving stays on your PC in `Documents\RaceEngineer`:
 
@@ -158,13 +173,13 @@ folder somewhere else.
   flag in the data, so side-by-side contact is a best guess and it says so.
 - The Radio session can run commands and edit files on your PC without asking, because you cannot click
   while driving. Its prompt forbids touching the sim's inputs, deleting files or installing software. Read
-  `engineer/RADIO.md` before you trust it, and narrow the tool list in `bridge/coach.py` if you want less.
+  `engineer/RADIO.md` before you trust it, and narrow the tool list in `engine/Coach.cs` if you want less.
 - Rival laps and crash traces contain other drivers' names. They stay on your PC.
 
 ## Costs
 
 Claude runs on your subscription. ElevenLabs bills speech in both directions: the microphone is transcribed
-the whole time the bridge runs, and every spoken sentence uses characters. A long race evening can use a
+the whole time the coach runs, and every spoken sentence uses characters. A long race evening can use a
 noticeable part of a small monthly plan, so watch your usage for the first few sessions.
 
 ## Troubleshooting

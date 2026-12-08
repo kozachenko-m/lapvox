@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The coach engine: telemetry, lap maths, voice, agent sessions. No UI; the window and the dev CLI host it. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <RootNamespace>RaceEngineer.Engine</RootNamespace>
+    <AssemblyName>RaceEngineer.Engine</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+    <PackageReference Include="Vortice.DirectInput" Version="3.8.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Defaults and prompts travel with the engine; nothing about a driver, car or track lives here. -->
+    <Content Include="..\config.json" Link="config.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\engineer\RADIO.md" Link="engineer\RADIO.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\engineer\WRITER.md" Link="engineer\WRITER.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

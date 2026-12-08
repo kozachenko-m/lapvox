@@ -25,6 +25,9 @@
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.3.261203" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\engine\RaceEngineer.Engine.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="Assets\icon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
