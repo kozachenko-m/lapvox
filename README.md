@@ -5,18 +5,18 @@ where you are losing time, answers your questions and sets up your pit stops. Yo
 is nothing to look at and nothing to press, so it works in VR.
 
 <p align="center">
-  <a href="https://github.com/kozachenko-m/lapvox/releases/latest/download/LapVox-win-x64.zip"><img src="docs/download.svg" alt="Download for Windows" width="400"></a>
+  <a href="https://github.com/kozachenko-m/lapvox/releases/latest/download/LapVox-Setup.msi"><img src="docs/download.svg" alt="Download for Windows" width="400"></a>
 </p>
 
 <p align="center"><img src="docs/app.png" alt="The LapVox window: two green checks and a Start coach button" width="820"></p>
 
 ## Get started
 
-<p align="center"><img src="docs/steps.svg" alt="Download and unzip, get two green ticks, start the coach and drive" width="100%"></p>
+<p align="center"><img src="docs/steps.svg" alt="Download and install, get two green ticks, start the coach and drive" width="100%"></p>
 
-1. **[Download the zip](https://github.com/kozachenko-m/lapvox/releases/latest/download/LapVox-win-x64.zip)**,
-   unzip it anywhere and open `LapVox.exe`. If Windows shows "Windows protected your PC", click
-   *More info*, then *Run anyway*.
+1. **[Download the installer](https://github.com/kozachenko-m/lapvox/releases/latest/download/LapVox-Setup.msi)**,
+   run it and press *Next*, *Install*, *Finish*. LapVox opens, and it is in your Start menu from now on.
+   If Windows shows "Windows protected your PC", click *More info*, then *Run anyway*.
 2. **Get two green ticks** in the window:
    - **Claude Code**: press *Install* if it asks, then *Sign in* with your Claude account.
    - **ElevenLabs API key**: [create a key](https://elevenlabs.io/app/settings/api-keys), paste it and

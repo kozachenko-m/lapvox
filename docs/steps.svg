@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 250" role="img" aria-label="Three steps: download and unzip, connect Claude and ElevenLabs, press Start coach and drive">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 250" role="img" aria-label="Three steps: download and install, connect Claude and ElevenLabs, press Start coach and drive">
   <style>
     .t { font-family: Segoe UI, Helvetica, Arial, sans-serif; }
     .card { fill: #161b22; stroke: #30363d; stroke-width: 1.5; }
@@ -12,9 +12,9 @@
   <rect class="card" x="32" y="32" width="344" height="186" rx="14"/>
   <circle cx="78" cy="80" r="24" fill="#ffb000"/>
   <text class="t n" x="78" y="91" text-anchor="middle">1</text>
-  <text class="t h" x="56" y="144">Download and unzip</text>
-  <text class="t p" x="56" y="174">Unzip anywhere and open</text>
-  <text class="t p" x="56" y="198">LapVox.exe</text>
+  <text class="t h" x="56" y="144">Download and install</text>
+  <text class="t p" x="56" y="174">Run the installer, press Next,</text>
+  <text class="t p" x="56" y="198">LapVox opens</text>
 
   <path class="arrow" d="M388 125 H408 M400 115 L410 125 L400 135"/>
 

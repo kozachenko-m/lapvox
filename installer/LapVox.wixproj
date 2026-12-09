@@ -1,0 +1,18 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- The installer: one LapVox-Setup.msi with the whole app inside. build.ps1 -Msi builds it. -->
+  <PropertyGroup>
+    <OutputName>LapVox-Setup</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Version Condition="'$(Version)' == ''">0.0.0</Version>
+    <AppDir Condition="'$(AppDir)' == ''">$(MSBuildThisFileDirectory)..\dist\LapVox</AppDir>
+    <DefineConstants>AppDir=$(AppDir);Version=$(Version)</DefineConstants>
+    <DebugType>none</DebugType>
+    <!-- It installs for the current user, with no administrator prompt. ICE38, ICE64 and ICE91 only
+         object to files under the user profile without a registry key each. ICE03 rejects the language
+         stamp of a few third-party DLLs, and ICE61 the reinstall of the same version; both are harmless. -->
+    <SuppressIces>ICE03;ICE38;ICE61;ICE64;ICE91</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>
