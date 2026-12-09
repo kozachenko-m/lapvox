@@ -85,6 +85,18 @@ happened.
 - The engineer runs as Claude Code on your PC and can run commands there.
   [What it is allowed to do](docs/DEVELOPING.md#what-the-engineer-is-allowed-to-do).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers, reviewers and approvers: [kozachenko-m](https://github.com/kozachenko-m)
+- Every installer is built by [GitHub Actions](.github/workflows/build.yml) from the source in this
+  repository.
+- Privacy: this program will not transfer any information to other networked systems unless specifically
+  requested by the user or the person installing or operating it. It sends your speech to ElevenLabs and
+  your questions to Claude through the accounts you connect, and nothing anywhere else.
+
 ## For developers
 
 How it works, building from source and every setting: [docs/DEVELOPING.md](docs/DEVELOPING.md).

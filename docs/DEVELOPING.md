@@ -107,3 +107,35 @@ less.
 
 The crash reconstruction uses track position and speed only. There is no sideways position and no contact
 flag in the data, so side-by-side contact is a best guess and it says so.
+
+## Signing the installer
+
+Windows warns about an installer nobody has signed. The workflow can have it signed for free by
+[SignPath Foundation](https://signpath.org), which signs open source projects. Until this is set up the
+signing step is skipped and the release carries the unsigned installer.
+
+1. The repository must be public, with a release that already has `LapVox-Setup.msi` in it, and every
+   maintainer needs two-factor sign-in on GitHub.
+2. Apply at <https://signpath.org/apply>. They check the project against their
+   [terms](https://signpath.org/terms) and create a SignPath organization for it.
+3. In SignPath: add the trusted build system *GitHub.com* and link it to the project, install the SignPath
+   GitHub App on this repository, and give the project this artifact configuration (the workflow sends the
+   installer inside a zip):
+
+   ```xml
+   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+     <zip-file>
+       <msi-file path="LapVox-Setup.msi">
+         <authenticode-sign/>
+       </msi-file>
+     </zip-file>
+   </artifact-configuration>
+   ```
+
+4. In the GitHub repository settings, under *Secrets and variables → Actions*, add the secret
+   `SIGNPATH_API_TOKEN` (a SignPath user that may submit signing requests) and the variable
+   `SIGNPATH_ORGANIZATION_ID`. If the project or signing policy is not called `lapvox` and
+   `release-signing`, also set `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG`.
+
+From then on every push to `main` waits up to 20 minutes for somebody to approve the signing request on
+signpath.io, and the release gets the signed installer.
