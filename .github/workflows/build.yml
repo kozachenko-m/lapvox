@@ -1,7 +1,7 @@
 name: Build
 
 # Builds the Windows app on every push to main and on pull requests.
-# A push to main also publishes a release: v<major>.<minor>.<run number>, with the zip attached.
+# A push to main also publishes a release: v<major>.<minor>.<run number>, with the installer attached.
 # The major and minor come from <Version> in app/RaceEngineer.csproj; bump them there.
 on:
   push:
@@ -35,9 +35,9 @@ jobs:
           $parts = $base.Split(".")
           "value=$($parts[0]).$($parts[1]).${{ github.run_number }}" >> $env:GITHUB_OUTPUT
 
-      - name: Build the app
+      - name: Build the app and the installer
         shell: pwsh
-        run: ./build.ps1 -Zip -Version ${{ steps.version.outputs.value }}
+        run: ./build.ps1 -Msi -Version ${{ steps.version.outputs.value }}
 
       - name: Smoke test the engine
         shell: pwsh
@@ -45,6 +45,11 @@ jobs:
           foreach ($f in "LapVox.exe", "RaceEngineer.Engine.dll", "config.json", "engineer/RADIO.md", "engineer/WRITER.md") {
             if (-not (Test-Path "dist/LapVox/$f")) { throw "$f is missing from the app" }
           }
+          # the installer must install without questions and put the app where the shortcuts point
+          $msi = (Resolve-Path dist/LapVox-Setup.msi).Path
+          $install = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the installer failed with code $($install.ExitCode)" }
+          if (-not (Test-Path "$env:LOCALAPPDATA/Programs/LapVox/LapVox.exe")) { throw "the installer did not install the app" }
           # the dev console runs the same engine: it must load and answer without the sim, Claude or audio
           dotnet build cli -c Release -o build/cli -nologo -v q
           if ($LASTEXITCODE -ne 0) { throw "the dev console does not build" }
@@ -66,5 +71,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "v${{ steps.version.outputs.value }}" dist/LapVox-win-x64.zip
+          gh release create "v${{ steps.version.outputs.value }}" dist/LapVox-Setup.msi
           --target "${{ github.sha }}" --title "LapVox ${{ steps.version.outputs.value }}" --generate-notes

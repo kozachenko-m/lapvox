@@ -42,7 +42,7 @@ git clone https://github.com/kozachenko-m/lapvox.git
 ```
 
 The app lands in `dist\LapVox`. GitHub Actions runs the same script on every push
-(`.github/workflows/build.yml`), and every push to `main` becomes a release with the zip attached.
+(`.github/workflows/build.yml`), and every push to `main` becomes a release with the installer (`LapVox-Setup.msi`) attached.
 
 `dotnet run --project app` opens the window from the source checkout. To work on the coach without the
 window, `dotnet run --project cli -- <command>` runs the same engine in a console:

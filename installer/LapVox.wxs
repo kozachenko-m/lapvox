@@ -1,0 +1,52 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- Installs into %LocalAppData%\Programs\LapVox for the current user. A newer msi replaces an older one.
+       The driver's data is in Documents\LapVox and is never touched, also not on uninstall. -->
+  <Package Name="LapVox" Manufacturer="LapVox" Version="$(Version)" Scope="perUser"
+           UpgradeCode="6B0E5C0B-7C36-4E0B-9B58-2D0B7F4A1C55">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer LapVox is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="LapVox.ico" SourceFile="..\app\Assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="LapVox.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kozachenko-m/lapvox" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="LapVox" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="App" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+
+    <ComponentGroup Id="App" Directory="INSTALLFOLDER">
+      <Files Include="$(AppDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="Shortcuts" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKCU" Key="Software\LapVox" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="LapVox"
+                Target="[INSTALLFOLDER]LapVox.exe" WorkingDirectory="INSTALLFOLDER" Icon="LapVox.ico" />
+      <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="LapVox"
+                Target="[INSTALLFOLDER]LapVox.exe" WorkingDirectory="INSTALLFOLDER" Icon="LapVox.ico" />
+    </Component>
+
+    <!-- The wizard: Welcome, Next, Install, Finish. The licence and folder pages are skipped.
+         Finish opens the app unless the box is unticked. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open LapVox" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchApp" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]LapVox.exe&quot;"
+                  Return="asyncNoWait" Impersonate="yes" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="99"
+               Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="99"
+               Condition="NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApp"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+  </Package>
+</Wix>
