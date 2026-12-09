@@ -10,7 +10,7 @@
 //   coach capture-button         JSON of the next wheel button pressed
 //   coach replay <file.ibt> [speed]   feed a recording through the telemetry pipeline (0 = as fast as possible)
 //   coach live [seconds]           the same from the running sim, with the state once a second
-//   coach offline <file.ibt>     lap maths on a recording, as JSON lines (compared with a golden file in CI)
+//   coach offline <file.ibt>     lap maths on a recording, as JSON lines
 using System.Text;
 using System.Text.Json.Nodes;
 using RaceEngineer.Engine;

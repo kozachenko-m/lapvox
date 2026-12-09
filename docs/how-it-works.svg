@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-label="How it works: microphone and iRacing telemetry go into the bridge, two Claude sessions write the words, ElevenLabs speaks them">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-label="How it works: microphone and iRacing telemetry go into the app, two Claude sessions write the words, ElevenLabs speaks them">
   <style>
     .t { font-family: Segoe UI, Helvetica, Arial, sans-serif; fill: #e6edf3; }
     .h { font-size: 20px; font-weight: 700; }
@@ -25,9 +25,9 @@
   <text class="t s" x="64" y="416">official SDK, 60 Hz, read-only</text>
   <text class="t s" x="64" y="438">+ pit service commands</text>
 
-  <!-- bridge -->
+  <!-- the app -->
   <rect x="380" y="40" width="440" height="440" rx="16" fill="#11161d" stroke="#ff5a36" stroke-width="2"/>
-  <text class="t h" x="404" y="78" style="fill:#ff8a70">The bridge (one Python process)</text>
+  <text class="t h" x="404" y="78" style="fill:#ff8a70">LapVox (one process on your PC)</text>
 
   <rect class="box" x="404" y="100" width="392" height="92" rx="10"/>
   <text class="t h" x="424" y="134">Radio  ·  Claude session</text>

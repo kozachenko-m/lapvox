@@ -214,12 +214,6 @@ public sealed class Telemetry
 
     private JsonNode? DriverOf(int carIdx) => Driver_(_ir.Session("DriverInfo"), carIdx);
 
-    /// <summary>For checks without the sim: pretend a session of this car and track is on.</summary>
-    public void AssumeSession(string key, double lengthM)
-    {
-        lock (Sync) (Key, LengthM) = (key, lengthM);
-    }
-
     /// <summary>No reference yet: take the best clean lap from the newest recorded .ibt of this car and track.</summary>
     public void SeedFromIbt(string key, string prefix)
     {
