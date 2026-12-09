@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: write        # to create the release
+  actions: read          # for SignPath, to check which run built the installer
 
 jobs:
   windows:
@@ -58,18 +59,41 @@ jobs:
           $probe = $json | ConvertFrom-Json
           if ($null -eq $probe.agent -or -not $probe.languages) { throw "coach probe returned no usable answer: $json" }
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload the installer
+        id: installer
+        uses: actions/upload-artifact@v7
         with:
-          name: LapVox-win-x64
-          path: dist/LapVox
+          name: LapVox-Setup
+          path: dist/LapVox-Setup.msi
           retention-days: 5      # private repos get 500 MB of artifact storage for free
           if-no-files-found: error
+
+      # Code signing by SignPath Foundation (free for open source). It is off until the repository has
+      # the variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN; docs/DEVELOPING.md says
+      # how to set it up. SignPath takes the installer from the artifact above, somebody approves the
+      # request on signpath.io, and the signed installer comes back into dist/signed.
+      - name: Sign the installer
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'lapvox' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1200     # time to press Approve
+          output-artifact-directory: dist/signed
 
       - name: Publish the release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "v${{ steps.version.outputs.value }}" dist/LapVox-Setup.msi
-          --target "${{ github.sha }}" --title "LapVox ${{ steps.version.outputs.value }}" --generate-notes
+        run: |
+          $msi = "dist/LapVox-Setup.msi"
+          if (Test-Path dist/signed/LapVox-Setup.msi) {
+            $msi = "dist/signed/LapVox-Setup.msi"
+            if ((Get-AuthenticodeSignature $msi).Status -ne "Valid") { throw "the signed installer has no valid signature" }
+          }
+          gh release create "v${{ steps.version.outputs.value }}" $msi --target "${{ github.sha }}" --title "LapVox ${{ steps.version.outputs.value }}" --generate-notes
