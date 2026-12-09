@@ -1,11 +1,6 @@
 # the code folder holds no personal data; these are here only in case someone drops them in
 .env
-config.local.json
 logs/
-
-# runtime
-.venv/
-__pycache__/
 
 # builds
 bin/

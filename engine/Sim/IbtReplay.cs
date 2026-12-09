@@ -27,7 +27,6 @@ public sealed class IbtReplay : ISimFeed
     }
 
     public bool Finished => _next >= _ibt.Rows;
-    public double Progress => _ibt.Rows == 0 ? 1 : (double)_next / _ibt.Rows;
 
     public bool Connect() => _connected = !Finished;
     public bool IsConnected => _connected && !Finished;

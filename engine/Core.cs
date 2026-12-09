@@ -267,6 +267,6 @@ public sealed class EngineLoop : SynchronizationContext, IDisposable
 
 public static class Clock
 {
-    /// <summary>Wall-clock seconds since the Unix epoch, like Python's time.time().</summary>
+    /// <summary>Wall-clock seconds since the Unix epoch.</summary>
     public static double Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 }
