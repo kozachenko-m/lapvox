@@ -95,12 +95,17 @@
                         <Button x:Name="RadioCheckButton" Height="38" Padding="14,0" Click="OnRadioCheck">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE7F6;" FontSize="14" />
-                                <TextBlock Text="Radio check" />
+                                <TextBlock x:Name="RadioCheckText" Text="Radio check" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="GoButton" Content="Start coach" IsEnabled="False"
+                        <Button x:Name="GoButton" IsEnabled="False"
                                 Style="{StaticResource AccentButtonStyle}" MinWidth="144" Height="38"
-                                Click="OnGo" />
+                                Click="OnGo">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon x:Name="GoIcon" Glyph="&#xE768;" FontSize="13" />
+                                <TextBlock x:Name="GoText" Text="Start coach" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -186,22 +191,22 @@
                 </Grid>
             </Border>
 
-            <!-- main 2-column workspace: left controls (zero scroll), right full-height live radio -->
+            <!-- main 2-column workspace: left controls (zero scroll), right full-height live radio + text command -->
             <Grid Grid.Row="2" ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.2*" MinWidth="500" />
-                    <ColumnDefinition Width="1*" MinWidth="320" />
+                    <ColumnDefinition Width="1.15*" MinWidth="480" />
+                    <ColumnDefinition Width="1*" MinWidth="340" />
                 </Grid.ColumnDefinitions>
 
-                <!-- left column: grouped native Fluent cards -->
+                <!-- left column: two clean native Fluent cards + footer -->
                 <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0">
-                    <StackPanel Spacing="12">
+                    <StackPanel Spacing="10">
 
-                        <!-- Coach & Listening card (2x2 grid) -->
+                        <!-- Coach card -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="8" Padding="18,14,18,16">
-                            <StackPanel Spacing="12">
+                                BorderThickness="1" CornerRadius="8" Padding="18,12,18,12">
+                            <StackPanel Spacing="10">
                                 <Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE8BD;" FontSize="15"
@@ -210,12 +215,12 @@
                                     </StackPanel>
                                     <TextBlock x:Name="ApplyHint" Visibility="Collapsed" HorizontalAlignment="Right"
                                                VerticalAlignment="Center"
-                                               Text="Changes apply next time you start"
+                                               Text="Changes apply on next start"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                                 </Grid>
 
-                                <Grid ColumnSpacing="16" RowSpacing="12">
+                                <Grid ColumnSpacing="16" RowSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
@@ -270,19 +275,59 @@
                                         </Grid>
                                     </StackPanel>
                                 </Grid>
+
+                                <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="Claude model" Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <ComboBox x:Name="ModelBox" HorizontalAlignment="Stretch" SelectionChanged="OnSetting">
+                                            <ComboBoxItem Content="Sonnet (balanced)" Tag="sonnet" />
+                                            <ComboBoxItem Content="Haiku (fastest)" Tag="haiku" />
+                                            <ComboBoxItem Content="Opus (deepest)" Tag="opus" />
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <Grid Grid.Column="1" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                                          ToolTipService.ToolTip="Your voice cuts off the engineer mid-sentence. Best with closed headphones or VR headset.">
+                                        <StackPanel Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Interrupt by voice" />
+                                            <TextBlock Text="Closed headphones only"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="BargeInSwitch" HorizontalAlignment="Right" MinWidth="0"
+                                                      OnContent="" OffContent="" Toggled="OnBargeInToggled" />
+                                    </Grid>
+                                </Grid>
                             </StackPanel>
                         </Border>
 
                         <!-- Audio & Pitbox card -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="8" Padding="18,14,18,14">
-                            <StackPanel Spacing="12">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE7F6;" FontSize="15"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Text="Audio &amp; Pitbox" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                </StackPanel>
+                                BorderThickness="1" CornerRadius="8" Padding="18,12,18,12">
+                            <StackPanel Spacing="10">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE7F6;" FontSize="15"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="Audio &amp; Pitbox" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    </StackPanel>
+                                    <Button x:Name="RefreshAudioButton" HorizontalAlignment="Right"
+                                            Padding="6,4" Background="Transparent" BorderThickness="0"
+                                            ToolTipService.ToolTip="Refresh microphones and headphones"
+                                            Click="OnRefreshAudio">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="13"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Button>
+                                </Grid>
 
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
@@ -303,6 +348,27 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <!-- Radio output volume slider -->
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="42" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE767;" FontSize="14"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="Voice volume" Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Slider x:Name="VolumeSlider" Grid.Column="1" Minimum="50" Maximum="200" StepFrequency="10"
+                                            Value="100" VerticalAlignment="Center" ValueChanged="OnVolumeChanged" />
+                                    <TextBlock x:Name="VolumeText" Grid.Column="2" Text="100%"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+
                                 <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
 
                                 <Grid ColumnSpacing="12">
@@ -321,26 +387,8 @@
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <ToggleSwitch x:Name="PitSwitch" Grid.Column="2" MinWidth="0"
-                                                  VerticalAlignment="Center" Toggled="OnPitToggled" />
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Voice commands cheat sheet -->
-                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="8" Padding="18,12,18,14">
-                            <StackPanel Spacing="8">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE720;" FontSize="14"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Text="Everything else, just say it" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                </StackPanel>
-                                <Grid x:Name="PhraseGrid" ColumnSpacing="16" RowSpacing="4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
+                                                  OnContent="" OffContent="" VerticalAlignment="Center"
+                                                  Toggled="OnPitToggled" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -356,7 +404,7 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- right column: full-height live radio transcript -->
+                <!-- right column: full-height live radio transcript + direct text input -->
                 <Border Grid.Column="1"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -364,27 +412,49 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
+                        <!-- Radio header -->
                         <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
-                                Padding="18,10,12,10">
+                                Padding="16,10,10,10">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xEC05;" FontSize="15"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     <TextBlock Text="Radio" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 </StackPanel>
-                                <ToggleButton x:Name="DetailsToggle" Content="Details" HorizontalAlignment="Right"
-                                              Padding="10,4" FontSize="12" Click="OnDetails" />
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                    <Button x:Name="ClearLogButton" Click="OnClearLog"
+                                            Padding="8,4" Background="Transparent" BorderThickness="0"
+                                            ToolTipService.ToolTip="Clear radio log">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="13"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Button>
+                                    <ToggleButton x:Name="DetailsToggle" Content="Details"
+                                                  Padding="10,4" FontSize="12" Click="OnDetails" />
+                                </StackPanel>
                             </Grid>
                         </Border>
 
-                        <ScrollViewer x:Name="LogScroll" Grid.Row="1" Padding="18,10,12,14">
+                        <!-- Live car/track banner (visible only while connected to iRacing) -->
+                        <Border x:Name="SessionBanner" Grid.Row="1" Visibility="Collapsed"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                                Padding="16,6">
+                            <TextBlock x:Name="SessionBannerText" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </Border>
+
+                        <!-- Transcript -->
+                        <ScrollViewer x:Name="LogScroll" Grid.Row="2" Padding="16,10,12,10">
                             <StackPanel x:Name="LogPanel" Spacing="6" />
                         </ScrollViewer>
 
-                        <StackPanel x:Name="LogEmpty" Grid.Row="1" Margin="24" Spacing="6"
+                        <StackPanel x:Name="LogEmpty" Grid.Row="2" Margin="24" Spacing="6"
                                     VerticalAlignment="Center" HorizontalAlignment="Center">
                             <FontIcon Glyph="&#xEC05;" FontSize="24" HorizontalAlignment="Center"
                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
@@ -396,6 +466,24 @@
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                         </StackPanel>
+
+                        <!-- Direct text command input (works whenever coach is running) -->
+                        <Border Grid.Row="3" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="0,1,0,0" Padding="12,10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="CommandBox" PlaceholderText="Start the coach to type commands…"
+                                         IsEnabled="False" KeyDown="OnCommandKeyDown" />
+                                <Button x:Name="CommandSend" Grid.Column="1" IsEnabled="False"
+                                        Padding="10,0" Height="32" Click="OnCommandSend"
+                                        ToolTipService.ToolTip="Send message to engineer">
+                                    <FontIcon Glyph="&#xE724;" FontSize="13" />
+                                </Button>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>

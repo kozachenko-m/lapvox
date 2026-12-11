@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -33,14 +34,6 @@ public sealed partial class MainWindow : Window
         ["it"] = "Italiano", ["pt"] = "Português", ["pl"] = "Polski", ["nl"] = "Nederlands",
     };
 
-    private static readonly string[] Phrases =
-    {
-        "How was the corner before last?", "Driving for safety rating today",
-        "Tyre temps and brake bias?", "Forty litres, four tyres, windshield",
-        "First time here, talk me round", "Focus on turn seven / quiet in turn one",
-        "Quiet for ten minutes", "What happened there?",
-    };
-
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
@@ -53,25 +46,12 @@ public sealed partial class MainWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Controllers.Window = hwnd;          // DirectInput reads wheel buttons through this window
         var scale = GetDpiForWindow(hwnd) / 96.0;
-        AppWindow.Resize(new SizeInt32((int)(1160 * scale), (int)(760 * scale)));
+        AppWindow.Resize(new SizeInt32((int)(1100 * scale), (int)(700 * scale)));
 
-        for (var i = 0; i < Phrases.Length; i++)
-        {
-            if (i % 2 == 0) PhraseGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var t = new TextBlock
-            {
-                Text = "“" + Phrases[i] + "”",
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = Brush("TextFillColorSecondaryBrush"),
-            };
-            Grid.SetRow(t, i / 2);
-            Grid.SetColumn(t, i % 2);
-            PhraseGrid.Children.Add(t);
-        }
         var v = Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = v is null ? "" : $"Version {v.Major}.{v.Minor}.{v.Build}";
         _timer.Tick += (_, _) => Tick();
+        Closed += (_, _) => { if (_b.CoachRunning) _b.StopCoach(); };
     }
 
     private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
@@ -269,7 +249,8 @@ public sealed partial class MainWindow : Window
         var running = _b.CoachRunning;
         var ready = claudeOk && keyOk;
         GoButton.IsEnabled = !_busy && (running || ready);
-        GoButton.Content = running ? "Stop coach" : "Start coach";
+        GoIcon.Glyph = running ? "\uE71A" : "\uE768";                      // Stop / Play
+        GoText.Text = running ? "Stop coach" : "Start coach";
         GoButton.Style = (Style)Application.Current.Resources[running ? "DefaultButtonStyle" : "AccentButtonStyle"];
         LiveDot.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         (StateTitle.Text, StateText.Text) =
@@ -280,6 +261,13 @@ public sealed partial class MainWindow : Window
             : ("Finish setup", !claudeOk && !keyOk ? "Claude Code and an ElevenLabs key are both needed."
                 : !claudeOk ? "Claude Code needs attention below." : "Add your ElevenLabs key below.");
         ApplyHint.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+
+        // Radio text input & live session strip
+        CommandBox.IsEnabled = CommandSend.IsEnabled = running;
+        CommandBox.PlaceholderText = running ? "Type a command or question to the engineer…" : "Start the coach to type commands…";
+        var summary = running ? _b.SessionSummary() : "";
+        SessionBanner.Visibility = summary != "" ? Visibility.Visible : Visibility.Collapsed;
+        if (summary != "") SessionBannerText.Text = summary;
     }
 
     // ---- settings
@@ -303,8 +291,17 @@ public sealed partial class MainWindow : Window
         Select(ModeBox, isPtt ? "ptt" : "open");
         SetPttEnabled(isPtt);
         ShowPttButton(cfg);
+
+        Select(ModelBox, (string?)cfg["radio_model"] ?? "sonnet");
+        BargeInSwitch.IsOn = (bool?)cfg["barge_in"] ?? false;
+
         FillDevices(InBox, _probe.Inputs, cfg["input_device"]);
         FillDevices(OutBox, _probe.Outputs, cfg["output_device"]);
+
+        var gainPct = Math.Clamp((int)Math.Round(((double?)cfg["output_gain"] ?? 1.0) * 100), 50, 200);
+        VolumeSlider.Value = gainPct;
+        VolumeText.Text = $"{gainPct}%";
+
         PitSwitch.IsOn = !((bool?)cfg["pit_dry_run"] ?? true);
         _loading = false;
     }
@@ -340,6 +337,7 @@ public sealed partial class MainWindow : Window
             _b.Save(("talk_mode", tag));
             SetPttEnabled(tag == "ptt");
         }
+        else if (box == ModelBox) _b.Save(("radio_model", tag));
         else if (box == InBox) _b.Save(("input_device", tag == "" ? null : tag));
         else if (box == OutBox) _b.Save(("output_device", tag == "" ? null : tag));
         else if (box == TalkBox)
@@ -348,6 +346,30 @@ public sealed partial class MainWindow : Window
             else if (tag == "balanced") _b.Save(("proactive", true), ("after_corner", false), ("max_cues_per_lap", 2));
             else _b.Save(("proactive", true), ("after_corner", true), ("max_cues_per_lap", 3));
         }
+    }
+
+    private void OnVolumeChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        var pct = (int)Math.Round(e.NewValue);
+        if (VolumeText is not null) VolumeText.Text = $"{pct}%";
+        if (!_loading) _b.Save(("output_gain", Math.Round(pct / 100.0, 2)));
+    }
+
+    private void OnBargeInToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loading) _b.Save(("barge_in", BargeInSwitch.IsOn));
+    }
+
+    private async void OnRefreshAudio(object sender, RoutedEventArgs e)
+    {
+        RefreshAudioButton.IsEnabled = false;
+        var (inputs, outputs) = await Task.Run(() => (_b.ListInputs(), _b.ListOutputs()));
+        var cfg = _b.Config();
+        _loading = true;
+        FillDevices(InBox, inputs, cfg["input_device"]);
+        FillDevices(OutBox, outputs, cfg["output_device"]);
+        _loading = false;
+        RefreshAudioButton.IsEnabled = true;
     }
 
     private void ShowPttButton(JsonObject cfg)
@@ -379,12 +401,33 @@ public sealed partial class MainWindow : Window
     private async void OnRadioCheck(object sender, RoutedEventArgs e)
     {
         RadioCheckButton.IsEnabled = false;
-        _b.RadioCheck((LangBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "en");
-        await Task.Delay(4000);
+        RadioCheckText.Text = "Testing…";
+        var lang = (LangBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "en";
+        await _b.RadioCheckAsync(lang);
+        RadioCheckText.Text = "Radio check";
         RadioCheckButton.IsEnabled = true;
     }
 
     private void OnOpenData(object sender, RoutedEventArgs e) => Backend.Open(_b.DataDir);
+
+    // ---- direct text command to engineer
+
+    private void OnCommandKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter) SendCommand();
+    }
+
+    private void OnCommandSend(object sender, RoutedEventArgs e) => SendCommand();
+
+    private void SendCommand()
+    {
+        var text = CommandBox.Text.Trim();
+        if (text == "" || !_b.CoachRunning) return;
+        CommandBox.Text = "";
+        var lang = Regex.IsMatch(text, "[а-яіїєґ]", RegexOptions.IgnoreCase) ? "uk"
+            : (LangBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "en";
+        _ = _b.SendTextAsync(text, lang);
+    }
 
     // ---- radio log
 
@@ -396,6 +439,13 @@ public sealed partial class MainWindow : Window
     {
         LogPanel.Children.Clear();
         AddLogRows(_log);
+    }
+
+    private void OnClearLog(object sender, RoutedEventArgs e)
+    {
+        _log.Clear();
+        LogPanel.Children.Clear();
+        LogEmpty.Visibility = Visibility.Visible;
     }
 
     private void AddLogRows(IEnumerable<string> lines)
