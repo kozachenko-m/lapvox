@@ -73,6 +73,12 @@ public sealed class Telemetry
 
     private readonly List<double> _fuelUsed = new();
     private List<double[]> _buf = new();
+    // Everything the driver has driven on this car and track since the app started, at 60 Hz, across laps,
+    // off-tracks and sessions (practice, qualifying, race): what the engineer looks back at. At = seconds on one
+    // continuous clock, because the sim's session time starts again with every session.
+    private sealed record Past(int Lap, double[] Row, double Slip, double LatG, double At);
+    private readonly List<Past> _past = new();
+    private const int PastMax = 60 * 60 * 60 * 5;                    // five hours of driving, about 150 MB
     private double? _lapFuel0;
     private bool _lapValid = true;
     private int _nextCorner, _n;
@@ -162,7 +168,7 @@ public sealed class Telemetry
         LengthM = double.Parse((wk.S("TrackLength") ?? "0 km").Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) * 1000;
         TankL = (di.D("DriverCarFuelMaxLtr") ?? 0) * (di.D("DriverCarMaxFuelPct") ?? 1);
         (Corners, Ref, RefTime, RefMetrics) = (new(), null, null, new());
-        History.Clear(); Laps.Clear(); _fuelUsed.Clear();
+        History.Clear(); Laps.Clear(); _fuelUsed.Clear(); _past.Clear();
         (_buf, _nextCorner) = (new(), 0);
         var (map, reference) = (TrackFile(".json"), TrackFile(".ref.npz"));
         if (File.Exists(map))
@@ -744,6 +750,15 @@ public sealed class Telemetry
         }
         var row = new double[Channels.Length];
         for (var i = 0; i < row.Length; i++) row[i] = ir.D(Channels[i]) ?? 0.0;
+        var at = 0.0;
+        if (_past.Count > 0)
+        {
+            var dt = row[Analysis.Time] - _past[^1].Row[Analysis.Time];
+            at = _past[^1].At + (dt is > 0 and < 7200 ? dt : 1.0 / 60);       // a new session restarts the sim's clock
+        }
+        var (vx, vy) = (ir.D("VelocityX") ?? 0.0, ir.D("VelocityY") ?? 0.0);
+        _past.Add(new Past(s.Lap, row, Math.Abs(vx) > 3 ? Math.Atan2(vy, vx) * 180 / Math.PI : 0, (ir.D("LatAccel") ?? 0.0) / 9.81, at));
+        if (_past.Count > PastMax + 36000) _past.RemoveRange(0, _past.Count - PastMax);
         if (_prevPct is > 0.9 && s.Pct < 0.1) FinishLap(s);
         _prevPct = s.Pct;
         if (_buf.Count == 0) (_lapFuel0, _lapValid) = (s.Fuel, true);
@@ -802,8 +817,10 @@ public sealed class Telemetry
         catch (Exception e) { Log.Error("rival compare failed", e); }
         blk["lap"] = s.Lap;
         blk["id"] = c.Id;
+        if (History.LastOrDefault(b => b.S("id") == c.Id) is { } before && Analysis.Progress(before, blk) is { } change)
+            blk["vs_your_previous_pass"] = change;
         History.Add(blk);
-        if (History.Count > 40) History.RemoveRange(0, History.Count - 40);
+        if (History.Count > 20000) History.RemoveRange(0, History.Count - 20000);   // in practice: the whole session
         OnCorner?.Invoke((JsonObject)blk.DeepClone());
     }
 
@@ -971,7 +988,101 @@ public sealed class Telemetry
             catch { }
             if (CornerAt(s.Dist) is { } now) st["now_in"] = now.Id;
             if (History.Count > 0) st["last_corner"] = History[^1].DeepClone();
+            if (History.Count > 1)                                     // the ones before it, newest first
+                st["corners_before_that"] = new JsonArray(History.AsEnumerable().Reverse().Skip(1).Take(3).Select(b =>
+                {
+                    var copy = (JsonObject)b.DeepClone();
+                    copy.Remove("rival");
+                    return (JsonNode?)copy;
+                }).ToArray());
             return st;
+        }
+    }
+
+    /// <summary>
+    /// How the driver actually drove any stretch he has already passed, from the recorded samples: one line per
+    /// step with speed, pedals, steering, gear, yaw, slip. One corner (on a given lap, or back = 0 for his latest
+    /// pass, 1 for the one before), a stretch of a lap by distance, or a time window that started secondsAgo and
+    /// lasts seconds. Needs no reference lap.
+    /// </summary>
+    public string DrivingTrace(string? cornerId, int back, int? lap, double secondsAgo, double seconds, double? fromM, double? toM)
+    {
+        lock (Sync)
+        {
+            if (_past.Count < 30) return "nothing recorded yet: he has not driven since the app started";
+            var covers = $"the recording holds everything he drove since the app started: {_past[^1].At / 60:0} min, " +
+                         $"laps {_past.Min(p => p.Lap)}-{_past[^1].Lap}";
+            // [from, to) index runs of one lap inside a distance band, oldest first
+            List<(int From, int To)> Runs(double a, double b, int? onLap)
+            {
+                var runs = new List<(int, int)>();
+                var start = -1;
+                for (var i = 0; i <= _past.Count; i++)
+                {
+                    var inside = i < _past.Count && _past[i].Row[Analysis.Dist] >= a && _past[i].Row[Analysis.Dist] <= b
+                                 && (onLap is null || _past[i].Lap == onLap);
+                    if (inside && start >= 0 && _past[i].Lap != _past[start].Lap)
+                    {
+                        if (i - start >= 30) runs.Add((start, i));
+                        start = i;
+                    }
+                    else if (inside && start < 0) start = i;
+                    else if (!inside && start >= 0)
+                    {
+                        if (i - start >= 30) runs.Add((start, i));
+                        start = -1;
+                    }
+                }
+                return runs;
+            }
+            var (from, to, what) = (0, 0, "");
+            if (!string.IsNullOrEmpty(cornerId))
+            {
+                if (Corners.FirstOrDefault(c => c.Id == cornerId) is not { } c)
+                    return $"unknown corner {cornerId}; known: {(Corners.Count > 0 ? string.Join(", ", Corners.Select(x => x.Id)) : "none - no corner map yet, use seconds_ago or lap with from_m/to_m instead")}";
+                var runs = Runs(fromM ?? c.SegStart - 40, toM ?? c.SegEnd + 20, lap);
+                if (runs.Count == 0) return $"no pass through {cornerId}{(lap is null ? "" : $" on lap {lap}")} is recorded; {covers}";
+                if (lap is null && back >= runs.Count) return $"only {runs.Count} pass(es) through {cornerId} are recorded; passes_back max {runs.Count - 1}";
+                (from, to) = runs[lap is null ? runs.Count - 1 - back : runs.Count - 1];
+                what = $"{c.Label}, lap {_past[from].Lap} (corner zone {c.Start}-{c.End} m, apex {c.Apex} m)";
+            }
+            else if (lap is not null)
+            {
+                var runs = Runs(fromM ?? 0, toM ?? double.MaxValue, lap);
+                if (runs.Count == 0) return $"lap {lap} is not recorded; {covers}";
+                (from, to) = runs[^1];
+                what = $"lap {lap}, {_past[from].Row[0]:0}-{_past[to - 1].Row[0]:0} m" +
+                       (fromM is null && toM is null ? " (the whole lap, coarse: pass from_m / to_m or corner for detail)" : "");
+            }
+            else
+            {
+                var now = _past[^1].At;
+                var (t0, t1) = (now - secondsAgo, now - secondsAgo + seconds);
+                from = _past.FindIndex(r => r.At >= t0);
+                to = _past.FindLastIndex(r => r.At <= t1) + 1;
+                if (from < 0 || to - from < 10) return $"nothing was driven in that window; {covers}";
+                what = $"from {now - _past[from].At:0} s ago to {now - _past[to - 1].At:0} s ago, lap {_past[from].Lap}";
+            }
+            var step = Math.Max(1, (to - from) / 60);
+            var sb = new StringBuilder();
+            sb.Append("HOW HE DROVE: ").Append(what).Append(" | ").Append(covers).Append('\n');
+            sb.Append("columns: lap_dist_m, seconds_from_start, kmh, brake_pct, throttle_pct, steer_deg (+ = left), gear, ")
+              .Append("yaw_deg_per_s, slip_deg (car's sideways angle; large = sliding), lat_g, flags\n");
+            var t = _past[from].At;
+            var (vmin, vmax, peak, slip) = (double.MaxValue, 0.0, 0.0, 0.0);
+            for (var i = from; i < to; i++)
+            {
+                var (r, p) = (_past[i].Row, _past[i]);
+                (vmin, vmax, peak) = (Math.Min(vmin, r[2] * 3.6), Math.Max(vmax, r[2] * 3.6), Math.Max(peak, r[3]));
+                if (r[2] > 8 && Math.Abs(p.Slip) > Math.Abs(slip)) slip = p.Slip;
+                if ((i - from) % step != 0 && i != to - 1) continue;
+                var flags = (r[8] > 0.5 ? " ABS" : "") + (r[Analysis.Surf] != Analysis.OnTrack ? " OFF-TRACK" : "");
+                sb.Append(FormattableString.Invariant(
+                    $"{r[0]:0}, {p.At - t:0.0}, {r[2] * 3.6:0}, {r[3] * 100:0}, {r[4] * 100:0}, {r[5] * 180 / Math.PI:0}, {r[6]:0}, {r[7] * 180 / Math.PI:0}, {p.Slip:0.0}, {p.LatG:0.0},{flags}\n"));
+            }
+            sb.Append(FormattableString.Invariant(
+                $"summary: speed {vmin:0}-{vmax:0} km/h, peak brake {peak * 100:0} %, largest slip {slip:0.0} deg, {_past[to - 1].At - t:0.0} s long"));
+            return sb.ToString();
         }
     }
 

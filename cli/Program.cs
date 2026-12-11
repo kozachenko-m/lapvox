@@ -80,6 +80,8 @@ switch (cmd)
         }
         await Task.Delay(200);
         Console.WriteLine(Json.Str(new JsonObject { ["state"] = tel.State(), ["corners"] = tel.CornerList() }));
+        if (tel.History.Count > 1) Console.WriteLine(tel.DrivingTrace(tel.History[^2].S("id"), 0, 3, 0, 0, null, null));   // the look-back the engineer gets
+        Console.WriteLine(tel.DrivingTrace(null, 0, null, 600, 10, null, null));
         tel.Stop();
         return 0;
     }

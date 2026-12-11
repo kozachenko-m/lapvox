@@ -331,6 +331,33 @@ public static class Analysis
         return blk;
     }
 
+    /// <summary>
+    /// What changed between two passes of the same corner, in words that cannot be misread: this is how the
+    /// engineer tells whether the driver did what he was told. Null when nothing moved.
+    /// </summary>
+    public static JsonObject? Progress(JsonObject before, JsonObject now)
+    {
+        var o = new JsonObject();
+        if (before.D("loss_s") is { } l0 && now.D("loss_s") is { } l1 && Math.Abs(l1 - l0) >= 0.05)
+            o["time"] = FormattableString.Invariant($"{Math.Abs(l1 - l0):0.00} s {(l1 < l0 ? "FASTER" : "SLOWER")} than your previous pass");
+        static double? You(JsonObject b, string key) => (b[key] as JsonObject).D("you");
+        if (You(before, "brake_start_m_from_lap_start") is { } b0 && You(now, "brake_start_m_from_lap_start") is { } b1
+            && Math.Abs(b1 - b0) >= 5)
+            o["brake_point"] = $"you braked {Math.Abs(b1 - b0):0} m {(b1 > b0 ? "LATER" : "EARLIER")} than on your previous pass";
+        if (You(before, "brake_peak_pct") is { } p0 && You(now, "brake_peak_pct") is { } p1 && Math.Abs(p1 - p0) >= 10)
+            o["brake_pressure"] = $"peak brake {p1:0} % now, {p0:0} % on your previous pass";
+        if (You(before, "trail_brake_m") is { } t0 && You(now, "trail_brake_m") is { } t1 && Math.Abs(t1 - t0) >= 10)
+            o["trail_braking"] = $"{t1:0} m of trail braking now, {t0:0} m on your previous pass";
+        if (You(before, "vmin_kmh") is { } v0 && You(now, "vmin_kmh") is { } v1 && Math.Abs(v1 - v0) >= 2)
+            o["min_speed"] = $"{Math.Abs(v1 - v0):0} km/h {(v1 > v0 ? "MORE" : "LESS")} minimum speed than on your previous pass";
+        if (You(before, "exit_kmh") is { } e0 && You(now, "exit_kmh") is { } e1 && Math.Abs(e1 - e0) >= 2)
+            o["exit_speed"] = $"{Math.Abs(e1 - e0):0} km/h {(e1 > e0 ? "MORE" : "LESS")} exit speed than on your previous pass";
+        if (before.S("throttle") != now.S("throttle"))
+            o["throttle"] = $"now: {now.S("throttle") ?? "same as ref"}; previous pass: {before.S("throttle") ?? "same as ref"}";
+        if (before.B("off_track") && !now.B("off_track")) o["track_limits"] = "stayed on track this time; went off on the previous pass";
+        return o.Count > 0 ? o : null;
+    }
+
     /// <summary>What can honestly be said about a corner from the reference lap alone (guide mode).</summary>
     public static JsonObject GuideLine(Corner c, CornerMetrics r)
     {

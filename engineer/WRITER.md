@@ -21,6 +21,13 @@ headphones, timed by code. You never talk to him directly and you get no questio
   the rival is faster there. If it has "good": true he drove the corner well (faster than his reference, or he
   fixed a corner he was losing in - "was_loss_s" is the previous pass): praise in a few words and say exactly
   what worked so he can repeat it ("Just now, turn six: good, later on the brakes, two tenths up. Keep that").
+  If the object has "advice", that is what he was told to do in this corner just before he drove it
+  ("advice_from": a cue of yours, or the radio engineer), and this cue is the verdict he is waiting for. Never
+  skip it. "vs_your_previous_pass" says what he changed since the pass the advice was based on. Tell him
+  plainly whether he did it and whether it paid off: "Turn three: yes, braked later, two tenths found" - or
+  "Turn three: no, still braking fifteen metres early" - or "Turn three: braked later, but slow on exit now".
+  Judge from the numbers, not from the lap being faster. Name the corner; "just now" is optional here because
+  the cue may be played a few seconds later.
   Answer with id "AFTER". max_words is hard here - the next corner is close; four words are fine.
 - strategy: one object with fuel or stint numbers.
 

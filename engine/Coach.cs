@@ -57,8 +57,10 @@ public sealed class SpeechSink
 }
 
 /// <summary>A cue that is already voiced and waits for its place on the track.</summary>
-public sealed record Clip(string Id, string Text, byte[] Pcm, string Lang, bool Persistent = false, bool Anywhere = false, double Until = 0)
+public sealed record Clip(string Id, string Text, byte[] Pcm, string Lang, bool Persistent = false, bool Anywhere = false,
+    double Until = 0, bool Verdict = false)
 {
+    // Verdict: the answer to "did I do what you told me" for the corner just driven; never dropped for a lesser remark.
     // Persistent: guide cues replay every lap. Anywhere: strategy / after-corner cues, on any straight.
     // Until: after-corner cues go stale and are not played after this time.
     public double Dur => Pcm.Length / 2.0 / Audio.OutRate;
@@ -83,6 +85,10 @@ public sealed class Coach
     private readonly Queue<string> _journal = new();
     private Dictionary<string, Clip> _clips = new();
     private readonly Dictionary<string, double> _prevLoss = new();
+    // What he was told to do in a corner and has not driven yet: his next pass there gets a verdict.
+    private sealed record Advice(string Text, double At, string From, bool SkipPass);
+    private readonly Dictionary<string, Advice> _advice = new();
+    private readonly List<string> _sinceRadio = new();               // cues played since Radio's last turn
     private Rules _rules = Rules.Load();
     private DateTime _rulesStamp;
     private string _lang;
@@ -151,9 +157,10 @@ public sealed class Coach
                 return result;
             }),
 
-        OnLoop("corner_data", "Numbers for one corner: the driver's last pass vs the reference, and his last passes. " +
-                              "corner = id such as T5.",
-            Schema("""{"corner":{"type":"string"}}""", "corner"),
+        OnLoop("corner_data", "Numbers for one corner: the driver's passes vs the reference - his last three in full " +
+                              "(or the pass on a given lap), plus one short line for every pass of the session. " +
+                              "corner = id such as T5; lap = lap number, optional.",
+            Schema("""{"corner":{"type":"string"},"lap":{"type":"integer"}}""", "corner"),
             args =>
             {
                 var id = (args.S("corner") ?? "").ToUpperInvariant();
@@ -162,20 +169,63 @@ public sealed class Coach
                     var corner = Tel.Corners.FirstOrDefault(c => c.Id == id);
                     if (corner is null)
                         return Task.FromResult($"unknown corner {id}; known: {KnownCorners("none - no reference lap yet")}");
-                    var passes = Tel.History.Where(b => b.S("id") == id).TakeLast(3).ToList();
+                    var all = Tel.History.Where(b => b.S("id") == id).ToList();
+                    var passes = args.D("lap") is { } onLap ? all.Where(b => b.D("lap") == onLap).TakeLast(1).ToList() : all.TakeLast(3).ToList();
                     var o = new JsonObject
                     {
                         ["ref"] = Tel.RefMetrics.TryGetValue(id, out var m) ? Json.Node(m) : null,
                         ["passes"] = passes.Count > 0 ? new JsonArray(passes.Select(b => b.DeepClone()).ToArray())
-                            : "no pass recorded yet this session",
+                            : all.Count > 0 ? "no pass on that lap; see every_pass for the laps there are" : "no pass recorded yet this session",
                     };
+                    if (all.Count > 0)
+                        o["every_pass"] = new JsonArray(all.TakeLast(80).Select(b => (JsonNode?)new JsonObject
+                        {
+                            ["lap"] = b["lap"]?.DeepClone(), ["loss_s"] = b["loss_s"]?.DeepClone(),
+                            ["vmin_kmh"] = (b["vmin_kmh"] as JsonObject).D("you"),
+                            ["brake_start_m"] = (b["brake_start_m_from_lap_start"] as JsonObject).D("you"),
+                            ["off_track"] = b.B("off_track") ? true : null,
+                        }).ToArray());
                     if (passes.Count == 0) o["rival"] = Tel.RivalCorner(corner);
                     return Task.FromResult(Json.Str(o));
                 }
             }),
 
-        OnLoop("lap_summary", "Lap times of this session and, for the last lap, time lost per corner vs the " +
-                              "reference, biggest first.", Schema("{}"),
+        OnLoop("driving_trace", "Look back at how he actually drove ANY stretch of this session - every sample since the app " +
+                                "started is recorded, practice, qualifying and race: speed, brake, throttle, steering, " +
+                                "gear, yaw, slip angle, ABS, off-track. Works without a reference lap. Choose one: " +
+                                "corner (id such as T5) with lap = lap number, or passes_back (0 = his latest pass " +
+                                "there, 1 = the one before); lap alone or with from_m / to_m (lap distance) for any " +
+                                "stretch of that lap; or a moment: seconds_ago = where the window starts, seconds = " +
+                                "how long it is (default 15 and 15). About 60 lines come back, so a short stretch is " +
+                                "detailed and a whole lap is coarse.",
+            Schema("""
+                   {"corner":{"type":"string"},"lap":{"type":"integer"},"passes_back":{"type":"integer"},
+                    "from_m":{"type":"number"},"to_m":{"type":"number"},
+                    "seconds_ago":{"type":"number"},"seconds":{"type":"number"}}
+                   """),
+            args => Task.FromResult(Tel.DrivingTrace((args.S("corner") ?? "").ToUpperInvariant(), (int)Math.Max(args.D("passes_back") ?? 0, 0),
+                (int?)args.D("lap"), Math.Max(args.D("seconds_ago") ?? 15, 1), Math.Clamp(args.D("seconds") ?? 15, 2, 600),
+                args.D("from_m"), args.D("to_m")))),
+
+        OnLoop("watch_corner", "Call this whenever you tell him to do something specific in a corner. Code then checks his " +
+                               "next pass through it and tells him right after the corner whether he did it and whether " +
+                               "it worked. corner = id such as T5; advice = what you told him, in a few plain words.",
+            Schema("""{"corner":{"type":"string"},"advice":{"type":"string"}}""", "corner", "advice"),
+            args =>
+            {
+                var id = (args.S("corner") ?? "").ToUpperInvariant();
+                lock (Tel.Sync)
+                {
+                    if (Tel.Corners.All(c => c.Id != id)) return Task.FromResult($"unknown corner {id}; known: {KnownCorners("none - no reference lap yet")}");
+                    _advice[id] = new Advice(args.S("advice") ?? "", Clock.Now, "radio", Tel.CornerAt(Tel.Snap?.Dist ?? -1)?.Id == id);
+                }
+                return Task.FromResult($"watching {id}: after his next pass he hears whether it worked" +
+                                       (ProactiveOn ? "" : " - but proactive speech is off right now, so he has to ask"));
+            }),
+
+        OnLoop("lap_summary", "Every lap of this session with its time, the time lost in each corner on each lap " +
+                              "(loss_by_lap, seconds vs the reference, negative = faster), and for the latest passes " +
+                              "the corners sorted by loss, biggest first.", Schema("{}"),
             _ =>
             {
                 lock (Tel.Sync)
@@ -188,7 +238,10 @@ public sealed class Coach
                     }
                     return Task.FromResult(Json.Str(new JsonObject
                     {
-                        ["laps"] = Json.Node(Tel.Laps.TakeLast(12)), ["ref_lap_s"] = Tel.RefTime,
+                        ["laps"] = Json.Node(Tel.Laps.TakeLast(80)), ["ref_lap_s"] = Tel.RefTime,
+                        ["loss_by_lap"] = new JsonObject(Tel.History.GroupBy(b => (int)(b.D("lap") ?? 0)).TakeLast(60)
+                            .Select(g => new KeyValuePair<string, JsonNode?>("lap " + g.Key, string.Join(" ",
+                                g.Select(b => FormattableString.Invariant($"{b.S("id")}:{b.D("loss_s") ?? 0:0.00}{(b.B("off_track") ? "(off)" : "")}")))))),
                         ["corners_by_loss"] = new JsonArray(last.OrderByDescending(b => b.D("loss_s") ?? 0).Take(6)
                             .Select(b => (JsonNode?)new JsonObject
                             {
@@ -409,7 +462,17 @@ public sealed class Coach
     {
         var state = Tel.State();
         state["rules"] = _rules.NonDefault();
+        if (_advice.Count > 0)
+            state["advice_not_yet_driven"] = new JsonArray(_advice.Select(kv => (JsonNode?)new JsonObject
+            {
+                ["corner"] = kv.Key, ["told"] = kv.Value.Text,
+            }).ToArray());
         var prompt = new StringBuilder($"DRIVER[{lang}]: \"{text.Replace('"', '\'')}\"\nSTATE: {Json.Str(state)}");
+        if (_sinceRadio.Count > 0)
+        {
+            prompt.Append("\nCUES: ").Append(string.Join(" || ", _sinceRadio.TakeLast(8)));
+            _sinceRadio.Clear();
+        }
         var corners = Json.Str(Tel.CornerList());
         if (corners != _cornersSent && Tel.Corners.Count > 0)
         {
@@ -500,6 +563,7 @@ public sealed class Coach
     private void SessionEvent()
     {
         _clips.Clear();
+        _advice.Clear();
         _cornersSent = null;
         if (_rules.Mode == "guide") _cues.Writer.TryWrite(("guide", null));
     }
@@ -508,11 +572,29 @@ public sealed class Coach
     {
         var id = blk.S("id") ?? "";
         if (_clips.TryGetValue(id, out var old) && !old.Persistent) _clips.Remove(id);
-        if (!ProactiveOn || _rules.Mode != "coach" || _rules.MuteCorners.Contains(id)) return;
+        Advice? told = null;
+        if (_advice.TryGetValue(id, out var given))
+        {
+            if (given.SkipPass) _advice[id] = given with { SkipPass = false };    // told while already in this corner
+            else
+            {
+                _advice.Remove(id);
+                if (Clock.Now - given.At < 900) told = given;
+            }
+        }
+        if (!ProactiveOn || _rules.MuteCorners.Contains(id)) return;
         var loss = blk.D("loss_s") ?? 0;
+        var threshold = _cfg.Num("min_loss_s", 0.12);
+        if (told is not null)                                        // he was told what to do here: always say how it went
+        {
+            _prevLoss[id] = loss;
+            _cues.Writer.TryWrite(("after", With(blk, ("advice", told.Text), ("advice_from", told.From))));
+            if (_rules.Mode == "coach" && loss >= threshold) _cues.Writer.TryWrite(("coach", blk));
+            return;
+        }
+        if (_rules.Mode != "coach") return;
         double? prev = _prevLoss.TryGetValue(id, out var p) ? p : null;
         _prevLoss[id] = loss;
-        var threshold = _cfg.Num("min_loss_s", 0.12);
         var after = _cfg.Bool("after_corner", true);
         // a good pass is worth a word too: clearly faster than his best, or a corner he just fixed
         if (after && !blk.B("off_track") && Clock.Now - _praiseAt > 25 &&
@@ -607,6 +689,7 @@ public sealed class Coach
     private async Task Write(string mode, List<JsonObject?> batch)
     {
         var lang = _lang;
+        var verdict = false;
         var data = new List<JsonObject>();
         lock (Tel.Sync)
         {
@@ -631,11 +714,14 @@ public sealed class Coach
             }
             else if (mode == "after")
             {
-                var b = batch.MaxBy(x => Math.Abs(x.D("loss_s") ?? 0))!;      // one remark: the biggest swing of this bunch
+                // one remark: the corner he was given advice for, else the biggest swing of this bunch
+                var b = batch.LastOrDefault(x => x!.ContainsKey("advice")) ?? batch.MaxBy(x => Math.Abs(x.D("loss_s") ?? 0))!;
+                verdict = b.ContainsKey("advice");
                 var dist = tel.Snap?.Dist ?? 0;                               // words that fit before the next braking point
                 var target = tel.Corners.Where(c => !c.Flat).Select(tel.BrakeTarget).Cast<int?>().FirstOrDefault(x => x > dist);
                 var t = target is { } tgt ? tel.TimeTo(tgt) ?? 0 : 8.0;
-                var words = (int)Math.Min((t - 2.2) * 2.0, 8);                // ~1.5 s to write and voice it, 2 words/s
+                var words = (int)Math.Min((t - 2.2) * 2.0, verdict ? 10 : 8); // ~1.5 s to write and voice it, 2 words/s
+                if (verdict) words = Math.Max(words, 6);                      // no room now: it waits for the next straight
                 if (words < 3) return;
                 data.Add(With(b, ("id", "AFTER"), ("max_words", words)));
             }
@@ -688,7 +774,9 @@ public sealed class Coach
                 Log.Error("cue render failed: " + e.Message);
                 continue;
             }
-            var clip = new Clip(id, text, pcm, lang, mode == "guide", mode is "strategy" or "after", mode == "after" ? Clock.Now + 8 : 0);
+            var clip = new Clip(id, text, pcm, lang, mode == "guide", mode is "strategy" or "after",
+                mode == "after" ? Clock.Now + (verdict ? 25 : 8) : 0, verdict);
+            if (!verdict && _clips.TryGetValue(id, out var waiting) && waiting.Verdict && Clock.Now < waiting.Until) continue;
             _clips[id] = clip;
             Log.Info($"cue ready {id} ({clip.Dur:0.0}s): {text}");
         }
@@ -739,7 +827,11 @@ public sealed class Coach
         _lastProactive = Clock.Now;
         if (!clip.Anywhere) _playedLap++;
         Stats["cues"]++;
-        Remember($"CUE before {clip.Id}: {clip.Text}");
+        var said = clip.Anywhere ? $"CUE: {clip.Text}" : $"CUE before {clip.Id}: {clip.Text}";
+        Remember(said);
+        _sinceRadio.Add(said);
+        if (_sinceRadio.Count > 12) _sinceRadio.RemoveAt(0);
+        if (!clip.Persistent && !clip.Anywhere) _advice[clip.Id] = new Advice(clip.Text, Clock.Now, "cue", false);
         if (!clip.Persistent) _clips.Remove(clip.Id);
     }
 
