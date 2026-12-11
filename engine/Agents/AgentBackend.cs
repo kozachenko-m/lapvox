@@ -62,16 +62,17 @@ public interface IAgentBackend
 /// </summary>
 public sealed class AgentSession
 {
+    private readonly record struct Job(string? Prompt, SpeechSink? Sink, TaskCompletionSource<string> Done, bool Reset = false);
     private readonly IAgentBackend _backend;
     private readonly AgentSessionOptions _options;
-    private readonly Channel<(string Prompt, SpeechSink? Sink, TaskCompletionSource<string> Done)> _jobs =
-        Channel.CreateUnbounded<(string, SpeechSink?, TaskCompletionSource<string>)>();
+    private readonly Channel<Job> _jobs = Channel.CreateUnbounded<Job>();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IAgentSession? _live;
     private volatile bool _interrupted;
 
     public string Name => _options.Name;
     public bool Busy { get; private set; }
+    public long ContextTokens { get; private set; }
     public Task Ready => _ready.Task;
 
     public AgentSession(IAgentBackend backend, AgentSessionOptions options) => (_backend, _options) = (backend, options);
@@ -79,7 +80,15 @@ public sealed class AgentSession
     public Task<string> Ask(string prompt, SpeechSink? sink = null)
     {
         var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _jobs.Writer.TryWrite((prompt, sink, done));
+        _jobs.Writer.TryWrite(new Job(prompt, sink, done));
+        return done.Task;
+    }
+
+    /// <summary>Gracefully close the current agent process and spin up a fresh one (used for long-session context rollover).</summary>
+    public Task Reset()
+    {
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _jobs.Writer.TryWrite(new Job(null, null, done, Reset: true));
         return done.Task;
     }
 
@@ -99,11 +108,19 @@ public sealed class AgentSession
                 await using var session = _backend.Open(_options);
                 await session.Start(ct);
                 _live = session;
+                ContextTokens = 0;
                 Log.Info($"{Name} session up");
                 _ready.TrySetResult();
                 while (true)
                 {
-                    var (prompt, sink, done) = await _jobs.Reader.ReadAsync(ct);
+                    var job = await _jobs.Reader.ReadAsync(ct);
+                    if (job.Reset)
+                    {
+                        Log.Info($"{Name} session rolling over");
+                        job.Done.TrySetResult("");
+                        break;
+                    }
+                    var (prompt, sink, done) = (job.Prompt!, job.Sink, job.Done);
                     pending = done;
                     _interrupted = false;
                     Busy = true;
@@ -126,6 +143,7 @@ public sealed class AgentSession
                                 break;
                             case AgentEvent.TurnEnd end:
                                 context = end.ContextTokens;
+                                if (context > 0) ContextTokens = context;
                                 if (end.Failed)
                                 {
                                     if (_interrupted) Log.Info($"{Name}: turn interrupted");

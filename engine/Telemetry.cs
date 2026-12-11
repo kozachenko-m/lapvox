@@ -45,19 +45,30 @@ public sealed class Telemetry
     public Action<JsonObject>? OnCorner;
     public Action<LapInfo>? OnLap;
     public Action<JsonObject>? OnIncident;
+    public Action<string, bool>? OnAlert;
     public Action? OnSession, OnFinish;
 
     public bool Connected { get; private set; }
     public Snap? Snap { get; private set; }
     public string? Key { get; private set; }             // "<car>_<track>" of the current session
     public string TrackName { get; private set; } = "";
+    public string TrackDisplayName { get; private set; } = "";
+    public string TrackConfigName { get; private set; } = "";
     public string CarName { get; private set; } = "";
+    public string CarPath { get; private set; } = "";
+    public string TrackSlugName { get; private set; } = "";
+    public int? CarId { get; private set; }
+    public int? TrackId { get; private set; }
     public string Driver { get; private set; } = "";
     public double LengthM { get; private set; }
     public double TankL { get; private set; }
     public List<Corner> Corners { get; private set; } = new();       // persisted in tracks/<key>.json
-    public GridLap? Ref { get; private set; }                         // reference lap on the 1 m grid
+    public GridLap? Ref { get; private set; }                         // active reference lap on the 1 m grid
     public double? RefTime { get; private set; }
+    public string RefSource { get; private set; } = "driver's own best clean lap";
+    public bool RefIsCustom { get; private set; }
+    public bool RefIsProvisional { get; private set; }
+    public double? OwnRefTime { get; private set; }
     public Dictionary<string, CornerMetrics> RefMetrics { get; private set; } = new();
     public List<JsonObject> History { get; } = new();                 // recent corner blocks, newest last
     public List<LapInfo> Laps { get; } = new();
@@ -96,6 +107,13 @@ public sealed class Telemetry
     private int? _incLast;
     private bool _finished;
     private (int Num, int? State) _finSeen = (-1, null);
+    private int _lastSessionNum = -1;
+    private string _lastSessionType = "";
+    private uint _alertedFlags;
+    private int _lastWetness = -1;
+    private bool? _lastPitRoad;
+    private double? _prevGapAhead, _prevGapBehind;
+    private string _prevAheadName = "", _prevBehindName = "";
 
     private sealed class RivalState
     {
@@ -166,15 +184,24 @@ public sealed class Telemetry
         var key = Slug(me.S("CarPath") ?? "car") + "_" + Slug(wk.S("TrackName") ?? "track");
         if (key == Key) return;
         Key = key;
-        TrackName = (wk.S("TrackDisplayName") ?? "") + " " + (wk.S("TrackConfigName") ?? "");
+        CarPath = me.S("CarPath") ?? "";
+        TrackSlugName = wk.S("TrackName") ?? "";
+        CarId = (int?)me.D("CarID");
+        TrackId = (int?)wk.D("TrackID");
+        TrackDisplayName = wk.S("TrackDisplayName") ?? "";
+        TrackConfigName = wk.S("TrackConfigName") ?? "";
+        TrackName = TrackDisplayName + " " + TrackConfigName;
         CarName = me.S("CarScreenName") ?? "";
         Driver = me.S("UserName") ?? "";
         LengthM = double.Parse((wk.S("TrackLength") ?? "0 km").Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) * 1000;
         TankL = (di.D("DriverCarFuelMaxLtr") ?? 0) * (di.D("DriverCarMaxFuelPct") ?? 1);
-        (Corners, Ref, RefTime, RefMetrics) = (new(), null, null, new());
+        (Corners, Ref, RefTime, OwnRefTime, RefMetrics) = (new(), null, null, null, new());
+        (RefIsCustom, RefIsProvisional, RefSource) = (false, false, "driver's own best clean lap");
+        (_lastSessionNum, _lastSessionType, _alertedFlags, _lastWetness, _lastPitRoad) = (-1, "", 0, -1, null);
+        (_prevGapAhead, _prevGapBehind, _prevAheadName, _prevBehindName) = (null, null, "", "");
         History.Clear(); Laps.Clear(); _fuelUsed.Clear(); _lapFuel.Clear(); _past.Clear(); _lapSpans.Clear();
         (_buf, _bufLap, _nextCorner) = (new(), 0, 0);
-        var (map, reference) = (TrackFile(".json"), TrackFile(".ref.npz"));
+        var (map, reference, custom) = (TrackFile(".json"), TrackFile(".ref.npz"), TrackFile(".custom.npz"));
         if (File.Exists(map))
         {
             try
@@ -188,12 +215,24 @@ public sealed class Telemetry
             try
             {
                 var z = Npz.Load(reference);
-                var g = new GridLap { X = (double[])z["x"], X0 = (int)(double)z["x0"] };
-                foreach (var ch in GridLap.Channels) g[ch] = (double[])z[ch];
-                (Ref, RefTime) = (g, (double)z["lap_time"]);
+                var g = LoadGrid(z);
+                (Ref, RefTime, OwnRefTime) = (g, (double)z["lap_time"], (double)z["lap_time"]);
                 BuildRefMetrics();
             }
             catch (Exception e) { Log.Error("bad reference lap " + reference, e); }
+        }
+        if (File.Exists(custom) && Corners.Count > 0)
+        {
+            try
+            {
+                var z = Npz.Load(custom);
+                Ref = LoadGrid(z);
+                RefTime = (double)z["lap_time"];
+                RefIsCustom = true;
+                RefSource = z.TryGetValue("source", out var src) ? src.ToString() ?? "custom reference lap" : "custom reference lap";
+                BuildRefMetrics();
+            }
+            catch (Exception e) { Log.Error("bad custom reference lap " + custom, e); }
         }
         (_rv, Rival) = (new(), null);
         var rp = TrackFile(".rival.npz");
@@ -292,7 +331,22 @@ public sealed class Telemetry
         }
     }
 
-    private void AdoptRef(GridLap g, double lapTime)
+    private static GridLap LoadGrid(Dictionary<string, object> z)
+    {
+        var g = new GridLap { X = (double[])z["x"], X0 = (int)(double)z["x0"] };
+        foreach (var ch in GridLap.Channels) g[ch] = (double[])z[ch];
+        return g;
+    }
+
+    private void SaveGrid(string path, GridLap g, double lapTime, string? source = null)
+    {
+        var values = new List<KeyValuePair<string, object>> { new("lap_time", lapTime), new("x", g.X), new("x0", g.X0) };
+        if (source is not null) values.Add(new("source", source));
+        values.AddRange(GridLap.Channels.Select(ch => new KeyValuePair<string, object>(ch, g[ch])));
+        Npz.Save(path, values);
+    }
+
+    private void AdoptRef(GridLap g, double lapTime, bool provisional = false)
     {
         if (Corners.Count == 0)
         {
@@ -300,11 +354,22 @@ public sealed class Telemetry
             SaveMap();
             Log.Info($"corner map built: {Corners.Count} corners");
         }
-        (Ref, RefTime) = (g, lapTime);
+        if (!provisional)
+        {
+            OwnRefTime = lapTime;
+            SaveGrid(TrackFile(".ref.npz"), g, lapTime);
+            // If driver is comparing against a faster custom pro ref, keep that active until they beat it or switch back
+            if (RefIsCustom && RefTime is { } ct && lapTime >= ct) return;
+            if (RefIsCustom) try { File.Delete(TrackFile(".custom.npz")); } catch { }
+            (Ref, RefTime, RefIsCustom, RefIsProvisional) = (g, lapTime, false, false);
+            RefSource = "driver's own best clean lap";
+        }
+        else
+        {
+            (Ref, RefTime, RefIsCustom, RefIsProvisional) = (g, lapTime, false, true);
+            RefSource = "provisional lap (had off-track; upgrades automatically on first clean lap)";
+        }
         BuildRefMetrics();
-        var values = new List<KeyValuePair<string, object>> { new("lap_time", lapTime), new("x", g.X), new("x0", g.X0) };
-        values.AddRange(GridLap.Channels.Select(ch => new KeyValuePair<string, object>(ch, g[ch])));
-        Npz.Save(TrackFile(".ref.npz"), values);
     }
 
     // ------------------------------------------------------------------ rivals (speed/position only)
@@ -794,6 +859,7 @@ public sealed class Telemetry
             else if (s.SessionState == 6) Finish(s);
             _finSeen = (s.SessionNum, s.SessionState);
         }
+        CheckRaceAlerts(s);
         s.TrafficS = Traffic(s.Pct);
         Snap = s;
         if (++_n % 3 == 0)                                             // rivals at 20 Hz, also while the driver sits in the pits
@@ -953,16 +1019,162 @@ public sealed class Telemetry
             try
             {
                 var g = Analysis.Resample(buf, LengthM);
-                if (g is not null && (RefTime is null || lapTime < RefTime - 0.01))
+                if (g is not null && (OwnRefTime is null || RefIsProvisional || lapTime < OwnRefTime - 0.01))
                 {
-                    AdoptRef(g, lapTime);
+                    AdoptRef(g, lapTime, provisional: false);
                     lap.NewRef = true;
                 }
             }
             catch (Exception e) { Log.Error("reference update failed", e); }
         }
+        else if (full && !s.PitRoad && Ref is null)
+        {
+            // Don't leave the driver blind for 10 minutes after a 1x on lap 1: build the corner map and a provisional ref right away
+            try
+            {
+                var g = Analysis.Resample(buf, LengthM);
+                if (g is not null)
+                {
+                    AdoptRef(g, lapTime, provisional: true);
+                    Log.Info($"provisional corner map built from lap {lap.Lap} ({lapTime:0.000}, {Corners.Count} corners)");
+                }
+            }
+            catch (Exception e) { Log.Error("provisional reference failed", e); }
+        }
         Log.Info($"lap {lap.Lap}: {lapTime:0.000} valid={valid} new_ref={lap.NewRef}");
         OnLap?.Invoke(lap);
+    }
+
+    // ------------------------------------------------------------------ race-sense alerts (100% official SDK)
+    private void CheckRaceAlerts(Snap s)
+    {
+        var st = SessionType(s);
+        // 1. Sub-session transition (e.g. Practice -> Lone Qualify -> Race Grid on the same car/track)
+        if (_lastSessionNum >= 0 && s.SessionNum != _lastSessionNum)
+        {
+            var prevType = _lastSessionType;
+            (_alertedFlags, _lastPitRoad, _prevGapAhead, _prevGapBehind, _prevAheadName, _prevBehindName) = (0, null, null, null, "", "");
+            History.Clear(); Laps.Clear(); _fuelUsed.Clear(); _lapFuel.Clear();
+            var tt = (_ir.D("TrackTempCrew") ?? _ir.D("TrackTemp")) is { } t ? FormattableString.Invariant($" | track {t:0.0}C") : "";
+            var fuel = s.Fuel is { } f ? FormattableString.Invariant($" | fuel {f:0.1}L") : "";
+            var wake = st.Contains("race", StringComparison.OrdinalIgnoreCase) || st.Contains("qual", StringComparison.OrdinalIgnoreCase);
+            var msg = $"SESSION PHASE: {prevType} -> {st}{tt}{fuel}";
+            Log.Info(msg);
+            OnAlert?.Invoke(msg, wake);
+        }
+        _lastSessionNum = s.SessionNum;
+        _lastSessionType = st;
+
+        // 2. Critical race flags (rising edge only; official irsdk_Flags)
+        const uint meatball = 0x00100000, black = 0x00010000, furled = 0x00080000, white = 0x00000002, caution = 0x00004000 | 0x00008000;
+        const uint watched = meatball | black | furled | white | caution;
+        var active = s.Flags & watched;
+        var raised = active & ~_alertedFlags;
+        _alertedFlags = active;
+        if (s.OnTrack && raised != 0)
+        {
+            if ((raised & meatball) != 0)
+                OnAlert?.Invoke(FormattableString.Invariant(
+                    $"FLAG: MEATBALL REPAIR (mandatory {_ir.D("PitRepairLeft") ?? 0:0}s, optional {_ir.D("PitOptRepairLeft") ?? 0:0}s, fast repairs available: {_ir.I("FastRepairAvailable") ?? 0})"), true);
+            if ((raised & black) != 0) OnAlert?.Invoke("FLAG: BLACK FLAG (penalty)", true);
+            if ((raised & furled) != 0) OnAlert?.Invoke("FLAG: FURLED BLACK (slowdown / warning)", true);
+            if ((raised & white) != 0 && st.Contains("race", StringComparison.OrdinalIgnoreCase))
+                OnAlert?.Invoke($"FLAG: WHITE FLAG (final lap, P{(s.ClassPos > 0 ? s.ClassPos : s.Pos)}, fuel {s.Fuel ?? 0:0.1}L)", true);
+            if ((raised & caution) != 0 && st.Contains("race", StringComparison.OrdinalIgnoreCase))
+                OnAlert?.Invoke("FLAG: FULL COURSE CAUTION", true);
+        }
+
+        // 3. Weather / wetness transitions (Tempest rain)
+        if (_lastWetness >= 0 && s.Wetness != _lastWetness && s.OnTrack && (s.Wetness >= 2 || _lastWetness >= 2))
+        {
+            var precip = (int)Math.Round((_ir.D("Precipitation") ?? 0) * 100);
+            var crossed = (_lastWetness < 2 && s.Wetness >= 2) || (_lastWetness >= 2 && s.Wetness < 2) || Math.Abs(s.Wetness - _lastWetness) >= 2;
+            OnAlert?.Invoke($"WEATHER: track wetness {_lastWetness} -> {s.Wetness}/7 (rain {precip}%)", crossed);
+        }
+        _lastWetness = s.Wetness;
+
+        // 4. Pit entry & pit exit transitions
+        if (s.OnTrack)
+        {
+            if (_lastPitRoad is false && s.PitRoad)
+            {
+                var sv = ReadPitServiceObject();
+                var inRace = st.Contains("race", StringComparison.OrdinalIgnoreCase);
+                var (fpl, left) = (FuelPerLap(), LapsLeft());
+                var need = fpl is { } p && left is { } l && s.Fuel is { } f ? Math.Max(0, (int)Math.Ceiling(p * (l + 0.5) - f)) : (int?)null;
+                var fuelEnabled = sv.B("fuel_enabled");
+                var fuelQueued = sv.D("fuel_to_add_l") ?? 0;
+                var repair = _ir.D("PitRepairLeft") ?? 0;
+                var lim = _ir.Session("WeekendInfo")?.S("TrackPitSpeedLimit") ?? "?";
+                var missingFuel = inRace && need is > 1 && (!fuelEnabled || fuelQueued < need - 1);
+                var wake = missingFuel || repair > 0;
+                OnAlert?.Invoke($"PIT ENTRY: limit {lim} | queued {Json.Str(sv)} | repair {repair:0}s" +
+                    (need is not null ? $" | need ~{need}L to finish" : ""), wake);
+            }
+            else if (_lastPitRoad is true && !s.PitRoad)
+            {
+                var inRace = st.Contains("race", StringComparison.OrdinalIgnoreCase);
+                var fpl = FuelPerLap();
+                var fuelLaps = fpl is { } p and > 0 && s.Fuel is { } f ? FormattableString.Invariant($" ({f / p:0.1} laps)") : "";
+                OnAlert?.Invoke(FormattableString.Invariant(
+                    $"PIT EXIT: P{(s.ClassPos > 0 ? s.ClassPos : s.Pos)} | fuel {s.Fuel ?? 0:0.1}L{fuelLaps} | fresh tyres may be cold"), inRace);
+            }
+            _lastPitRoad = s.PitRoad;
+        }
+        else _lastPitRoad = null;
+    }
+
+    /// <summary>Racecraft summary for a completed lap: position, gaps ahead/behind and how each gap changed since the previous lap.</summary>
+    public (string Summary, bool Notable) LapRacecraftSummary()
+    {
+        lock (Sync)
+        {
+            if (Snap is not { } s || !SessionType(s).Contains("race", StringComparison.OrdinalIgnoreCase)) return ("", false);
+            var parts = new List<string>();
+            var pos = s.ClassPos > 0 ? s.ClassPos : s.Pos;
+            if (pos > 0) parts.Add($"P{pos}");
+            var notable = false;
+            try
+            {
+                var (me, positions, f2, cls) = (_ir.I("PlayerCarIdx")!.Value, _ir.IArr("CarIdxClassPosition")!,
+                    _ir.Arr("CarIdxF2Time")!, _ir.IArr("CarIdxClass")!);
+                var mine = positions[me];
+                if (mine > 0)
+                {
+                    int aheadIdx = -1, behindIdx = -1;
+                    for (var i = 0; i < positions.Length; i++)
+                    {
+                        if (cls[i] != cls[me] || positions[i] <= 0) continue;
+                        if (positions[i] == mine - 1) aheadIdx = i;
+                        else if (positions[i] == mine + 1) behindIdx = i;
+                    }
+                    if (aheadIdx >= 0)
+                    {
+                        var gap = Math.Round(Math.Abs(f2[me] - f2[aheadIdx]), 1);
+                        var name = DriverOf(aheadIdx)?.S("UserName")?.Split(' ').LastOrDefault() ?? $"car {aheadIdx}";
+                        var delta = _prevGapAhead is { } prev && _prevAheadName == name ? Math.Round(gap - prev, 1) : (double?)null;
+                        if (delta is { } d && Math.Abs(d) >= 0.4 && gap < 4.0) notable = true;
+                        parts.Add(FormattableString.Invariant($"ahead {name} {gap:0.0}s") +
+                            (delta is { } dd && Math.Abs(dd) >= 0.1 ? FormattableString.Invariant($" ({dd:+0.0;-0.0}s)") : ""));
+                        (_prevGapAhead, _prevAheadName) = (gap, name);
+                    }
+                    else (_prevGapAhead, _prevAheadName) = (null, "");
+                    if (behindIdx >= 0)
+                    {
+                        var gap = Math.Round(Math.Abs(f2[behindIdx] - f2[me]), 1);
+                        var name = DriverOf(behindIdx)?.S("UserName")?.Split(' ').LastOrDefault() ?? $"car {behindIdx}";
+                        var delta = _prevGapBehind is { } prev && _prevBehindName == name ? Math.Round(gap - prev, 1) : (double?)null;
+                        if (delta is { } d && d <= -0.4 && gap < 3.0) notable = true;
+                        parts.Add(FormattableString.Invariant($"behind {name} {gap:0.0}s") +
+                            (delta is { } dd && Math.Abs(dd) >= 0.1 ? FormattableString.Invariant($" ({dd:+0.0;-0.0}s)") : ""));
+                        (_prevGapBehind, _prevBehindName) = (gap, name);
+                    }
+                    else (_prevGapBehind, _prevBehindName) = (null, "");
+                }
+            }
+            catch { }
+            return (parts.Count > 0 ? string.Join(" | ", parts) : "", notable);
+        }
     }
 
     // ------------------------------------------------------------------ derived numbers for the model
@@ -1040,7 +1252,7 @@ public sealed class Telemetry
             if (RefTime is { } rt)
             {
                 st["ref_lap_s"] = Math.Round(rt, 3);
-                st["ref_source"] = "driver's own best clean lap";
+                st["ref_source"] = RefSource;
             }
             var (fpl, left) = (FuelPerLap(), LapsLeft());
             if (s.Fuel is { } fuel)
@@ -1573,6 +1785,532 @@ public sealed class Telemetry
                 o["corners"] = new JsonArray(diffs.OrderByDescending(d => d.Abs).Select(d => (JsonNode?)d.Row).ToArray());
             }
             return o;
+        }
+    }
+
+    // ------------------------------------------------------------------ reference lap finder & switcher (100% official .ibt / .csv / optional Garage 61 API)
+    private sealed record IbtRefMeta(string FullPath, string FileName, string Folder, string Format, string Driver, double LapTime,
+        double? TrackTempC, string Date);
+    private readonly Dictionary<string, (DateTime Mtime, string Key, IbtRefMeta? Meta)> _ibtCache = new(StringComparer.OrdinalIgnoreCase);
+    private (string Key, double At, Garage61.SearchResult Result)? _g61Cache;
+
+    private static (double Time, List<double[]>? Rows)? ExtractBestCleanLap(IbtFile ibt, double lengthM, bool extractRows)
+    {
+        var reqCols = extractRows
+            ? Channels
+            : new[] { "LapDist", "SessionTime", "PlayerTrackSurface" };
+        var cols = ibt.Columns(reqCols);
+        var pitCols = ibt.Columns("OnPitRoad");
+        if (cols is null || pitCols is null || cols[0].Length < 600) return null;
+        var d = cols[0];
+        var tCol = cols[1];
+        var surfCol = extractRows ? cols[Analysis.Surf] : cols[2];
+        var pit = pitCols[0];
+
+        var wraps = new List<int>();
+        for (var i = 1; i < d.Length; i++)
+            if (d[i] - d[i - 1] < -0.5 * lengthM) wraps.Add(i);
+
+        (double Time, int A, int B)? best = null;
+        for (var w = 0; w + 1 < wraps.Count; w++)
+        {
+            var (a, b) = (wraps[w], wraps[w + 1]);
+            if (b - a < 600 || d[a] > 60 || d[b - 1] < lengthM - 60) continue;
+            var clean = true;
+            for (var i = a; i < b && clean; i++)
+                clean = surfCol[i] == Analysis.OnTrack && pit[i] == 0;
+            if (!clean) continue;
+            var lapT = tCol[b - 1] - tCol[a] + 1.0 / 60;
+            if (lapT > 15 && (best is null || lapT < best.Value.Time)) best = (lapT, a, b);
+        }
+        if (best is null) return null;
+        if (!extractRows) return (best.Value.Time, null);
+        var (lo, hi) = (best.Value.A, best.Value.B);
+        var rows = new List<double[]>(hi - lo);
+        for (var i = lo; i < hi; i++) rows.Add(cols.Select(c => c[i]).ToArray());
+        return (best.Value.Time, rows);
+    }
+
+    private List<IbtRefMeta> ScanIbtReferences(string key, string carPath, string trackSlug, double lengthM)
+    {
+        var candidates = new List<(FileInfo File, string Folder)>();
+        try
+        {
+            if (Directory.Exists(Paths.References))
+            {
+                var dir = new DirectoryInfo(Paths.References);
+                foreach (var f in dir.GetFiles("*.ibt", SearchOption.AllDirectories)
+                             .Concat(dir.GetFiles("*.csv", SearchOption.AllDirectories))
+                             .OrderByDescending(x => x.LastWriteTimeUtc).Take(32))
+                    candidates.Add((f, "references"));
+            }
+        }
+        catch { }
+        try
+        {
+            if (Directory.Exists(Paths.IbtDir) && carPath != "" && trackSlug != "")
+            {
+                var prefix = $"{carPath}_{trackSlug}";
+                foreach (var f in new DirectoryInfo(Paths.IbtDir).GetFiles(prefix + "*.ibt")
+                             .OrderByDescending(x => x.LastWriteTimeUtc).Take(16))
+                    candidates.Add((f, "telemetry"));
+            }
+        }
+        catch { }
+
+        var results = new List<IbtRefMeta>();
+        foreach (var (f, folder) in candidates)
+        {
+            var mtime = f.LastWriteTimeUtc;
+            lock (_ibtCache)
+            {
+                if (_ibtCache.TryGetValue(f.FullName, out var cached) && cached.Mtime == mtime)
+                {
+                    if (cached.Key == key && cached.Meta is not null) results.Add(cached.Meta);
+                    continue;
+                }
+            }
+            string fileKey = "";
+            IbtRefMeta? meta = null;
+            try
+            {
+                if (f.Extension.Equals(".csv", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parsed = Garage61.ParseCsv(File.ReadAllText(f.FullName), lengthM);
+                    if (parsed is { } p)
+                    {
+                        fileKey = key;
+                        meta = new IbtRefMeta(f.FullName, f.Name, folder, "csv", Path.GetFileNameWithoutExtension(f.Name),
+                            p.LapTime, null, mtime.ToLocalTime().ToString("yyyy-MM-dd"));
+                    }
+                }
+                else
+                {
+                    using var ibt = new IbtFile(f.FullName);
+                    var sess = SessionYaml.Parse(ibt.SessionInfo);
+                    var wk = sess["WeekendInfo"];
+                    var di = sess["DriverInfo"];
+                    var me = Driver_(di, (int?)di?.D("DriverCarIdx") ?? -1);
+                    fileKey = Slug(me?.S("CarPath") ?? "") + "_" + Slug(wk?.S("TrackName") ?? "");
+                    if (fileKey == key)
+                    {
+                        var best = ExtractBestCleanLap(ibt, lengthM, extractRows: false);
+                        if (best is { } b)
+                        {
+                            var driver = me?.S("UserName") ?? "Unknown";
+                            double? tt = null;
+                            if (wk?.S("TrackSurfaceTemp") is { } tts &&
+                                double.TryParse(tts.Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture, out var tv))
+                                tt = Math.Round(tv, 1);
+                            meta = new IbtRefMeta(f.FullName, f.Name, folder, "ibt", driver, Math.Round(b.Time, 3), tt,
+                                mtime.ToLocalTime().ToString("yyyy-MM-dd"));
+                        }
+                    }
+                }
+            }
+            catch (Exception e) { Log.Info($"ref scan skip {f.Name}: {e.Message}"); }
+            lock (_ibtCache) _ibtCache[f.FullName] = (mtime, fileKey, meta);
+            if (meta is not null) results.Add(meta);
+        }
+        return results.OrderBy(r => r.LapTime).ToList();
+    }
+
+    private async Task<Garage61.SearchResult?> SearchGarage61CachedAsync(string key, int? carId, string carName,
+        int? trackId, string trackDisplay, string trackConfig)
+    {
+        if (!Garage61.HasToken) return null;
+        if (_g61Cache is { } c && c.Key == key && Clock.Now - c.At < 120 && c.Result.Error is null) return c.Result;
+        var res = await Garage61.SearchLapsAsync(carId, carName, trackId, trackDisplay, trackConfig, limit: 10);
+        _g61Cache = (key, Clock.Now, res);
+        return res;
+    }
+
+    /// <summary>
+    /// Find, inspect, and switch the active reference lap between the driver's own PB, local official .ibt/.csv files
+    /// (from engineer/references/ or Documents/iRacing/telemetry/), and (when configured) Garage 61 API laps.
+    /// </summary>
+    public async Task<(JsonObject Result, bool MapChanged)> ReferenceLapAsync(string action, string? file = null, string? lapId = null)
+    {
+        string? key;
+        string carPath, trackSlug, carName, trackName, trackDisplay, trackConfig;
+        int? carId, trackId;
+        double lengthM;
+        lock (Sync)
+        {
+            if (Key is null) return (new JsonObject { ["error"] = "no active car/track session yet" }, false);
+            (key, carPath, trackSlug, carName, trackName, trackDisplay, trackConfig, carId, trackId, lengthM) =
+                (Key, CarPath, TrackSlugName, CarName, TrackName.Trim(), TrackDisplayName, TrackConfigName, CarId, TrackId, LengthM);
+        }
+
+        var act = (action ?? "list").Trim().ToLowerInvariant();
+        if (act == "use_own")
+        {
+            lock (Sync)
+            {
+                if (Key != key) return (new JsonObject { ["error"] = "session changed" }, false);
+                var refPath = TrackFile(".ref.npz");
+                if (!File.Exists(refPath))
+                    return (new JsonObject { ["error"] = "no clean own PB saved yet for this car/track" }, false);
+                var z = Npz.Load(refPath);
+                var g = LoadGrid(z);
+                var t = (double)z["lap_time"];
+                try { File.Delete(TrackFile(".custom.npz")); } catch { }
+                (Ref, RefTime, OwnRefTime, RefIsCustom, RefIsProvisional) = (g, t, t, false, false);
+                RefSource = "driver's own best clean lap";
+                BuildRefMetrics();
+                Log.Info($"reference switched to own PB: {t:0.000}s");
+                return (new JsonObject
+                {
+                    ["switched_to"] = "own_pb", ["ref_lap_s"] = Math.Round(t, 3), ["ref_source"] = RefSource,
+                }, false);
+            }
+        }
+
+        if (act == "use_garage61")
+        {
+            if (!Garage61.HasToken)
+                return (new JsonObject
+                {
+                    ["error"] = "Garage 61 token is not configured (optional: add it in LapVox settings or drop a .csv/.ibt into engineer/references)",
+                }, false);
+            Garage61.LapMeta? chosen = null;
+            var search = await SearchGarage61CachedAsync(key, carId, carName, trackId, trackDisplay, trackConfig);
+            if (!string.IsNullOrWhiteSpace(lapId))
+            {
+                chosen = search?.Laps.FirstOrDefault(l => l.Id.Equals(lapId.Trim(), StringComparison.OrdinalIgnoreCase))
+                    ?? new Garage61.LapMeta(lapId.Trim(), "Garage 61 driver", 0, 0, null, "Session", "", true);
+            }
+            else
+            {
+                chosen = search?.Laps.FirstOrDefault(l => l.CanViewTelemetry);
+                if (chosen is null)
+                    return (new JsonObject
+                    {
+                        ["error"] = search?.Error ?? search?.Note ?? "no downloadable Garage 61 telemetry laps found for this car/track",
+                    }, false);
+            }
+            return await ActivateGarage61ReferenceAsync(key, lengthM, chosen, "selected Garage 61 lap");
+        }
+
+        // Disk scan & optional Garage 61 search run outside Tel.Sync in parallel so the 60 Hz reader never stalls
+        var localTask = Task.Run(() => ScanIbtReferences(key, carPath, trackSlug, lengthM));
+        var g61Task = SearchGarage61CachedAsync(key, carId, carName, trackId, trackDisplay, trackConfig);
+        await Task.WhenAll(localTask, g61Task);
+        var found = localTask.Result;
+        var g61 = g61Task.Result;
+
+        if (act == "list")
+        {
+            lock (Sync)
+            {
+                var arr = new JsonArray();
+                foreach (var r in found.Take(12))
+                {
+                    var item = new JsonObject
+                    {
+                        ["file"] = r.FileName, ["folder"] = r.Folder, ["format"] = r.Format, ["driver"] = r.Driver,
+                        ["lap_s"] = r.LapTime, ["date"] = r.Date,
+                    };
+                    if (r.TrackTempC is { } tt) item["track_temp_c"] = tt;
+                    if (OwnRefTime is { } own) item["delta_vs_own_s"] = Math.Round(r.LapTime - own, 3);
+                    arr.Add(item);
+                }
+                var o = new JsonObject
+                {
+                    ["active"] = RefTime is { } rt
+                        ? new JsonObject { ["lap_s"] = Math.Round(rt, 3), ["source"] = RefSource, ["is_custom"] = RefIsCustom, ["is_provisional"] = RefIsProvisional }
+                        : null,
+                    ["own_pb_s"] = OwnRefTime is { } opb ? Math.Round(opb, 3) : null,
+                    ["live_rival_lap"] = Rival is { } rv
+                        ? new JsonObject { ["driver"] = rv.Driver, ["lap_s"] = Math.Round(rv.Lap, 3), ["set"] = rv.When, ["note"] = "speed & position only (no pedal trace)" }
+                        : null,
+                    ["references_folder"] = Paths.References,
+                    ["local_files"] = arr,
+                };
+                if (g61 is not null)
+                {
+                    var gArr = new JsonArray();
+                    foreach (var l in g61.Laps)
+                    {
+                        var gi = new JsonObject
+                        {
+                            ["lap_id"] = l.Id, ["driver"] = l.Driver, ["lap_s"] = l.LapTime,
+                            ["telemetry_available"] = l.CanViewTelemetry, ["session"] = l.SessionType, ["date"] = l.Date,
+                        };
+                        if (l.DriverRating > 0) gi["irating"] = l.DriverRating;
+                        if (l.TrackTempC is { } tt) gi["track_temp_c"] = tt;
+                        if (OwnRefTime is { } own) gi["delta_vs_own_s"] = Math.Round(l.LapTime - own, 3);
+                        gArr.Add(gi);
+                    }
+                    o["garage61_laps"] = gArr;
+                    if (g61.Error is not null) o["garage61_error"] = g61.Error;
+                    else if (g61.Note is not null) o["garage61_note"] = g61.Note;
+                }
+                if (found.Count == 0 && (g61 is null || g61.Laps.Count == 0))
+                    o["hint"] = $"Drop any official .ibt or Garage 61 .csv lap into {Paths.References}, or WebSearch official lap time benchmarks for {carName} at {trackName}.";
+                return (o, false);
+            }
+        }
+
+        if (act == "auto")
+        {
+            double? own;
+            bool provisional;
+            lock (Sync) (own, provisional) = (OwnRefTime, RefIsProvisional);
+            var bestLocal = found.FirstOrDefault();
+            var bestG61 = g61?.Laps.FirstOrDefault(l => l.CanViewTelemetry);
+            var baseline = own is { } oT && !provisional ? oT : double.PositiveInfinity;
+
+            // Compare best Garage 61 downloadable lap vs best local .ibt/.csv vs own PB
+            if (bestG61 is not null && bestG61.LapTime < baseline - 0.05 &&
+                (bestLocal is null || bestG61.LapTime < bestLocal.LapTime - 0.05))
+                return await ActivateGarage61ReferenceAsync(key, lengthM, bestG61, "auto (Garage 61 lap beats own PB & local files)");
+
+            if (bestLocal is not null && bestLocal.LapTime < baseline - 0.05)
+                return ActivateLocalReference(key, lengthM, bestLocal, "auto (faster local reference beats own PB)");
+
+            if (own is not null && File.Exists(TrackFile(".ref.npz")))
+            {
+                var (res, changed) = await ReferenceLapAsync("use_own");
+                res["reason"] = bestLocal is null && bestG61 is null
+                    ? "auto (no faster reference found; using own PB)"
+                    : FormattableString.Invariant($"auto (own PB {own.Value:0.000}s is already fastest)");
+                return (res, changed);
+            }
+            return (new JsonObject
+            {
+                ["error"] = "no clean own PB and no matching reference laps found yet",
+                ["references_folder"] = Paths.References,
+            }, false);
+        }
+
+        if (act == "use_ibt")
+        {
+            if (found.Count == 0)
+                return (new JsonObject
+                {
+                    ["error"] = $"no matching local .ibt or .csv files for {carName} at {trackName}",
+                    ["references_folder"] = Paths.References,
+                }, false);
+            IbtRefMeta? pick;
+            if (string.IsNullOrWhiteSpace(file))
+            {
+                pick = found[0];
+            }
+            else
+            {
+                var q = file.Trim();
+                pick = found.FirstOrDefault(r => r.FileName.Equals(q, StringComparison.OrdinalIgnoreCase))
+                    ?? found.FirstOrDefault(r => r.Folder == "references" && r.FileName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    ?? found.FirstOrDefault(r => r.FileName.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Driver.Contains(q, StringComparison.OrdinalIgnoreCase));
+            }
+            if (pick is null)
+                return (new JsonObject
+                {
+                    ["error"] = $"no matching local file for '{file}'; available: " + string.Join(", ", found.Take(6).Select(r => r.FileName)),
+                }, false);
+            return ActivateLocalReference(key, lengthM, pick, "selected local file");
+        }
+
+        return (new JsonObject { ["error"] = $"unknown action '{action}'; use list, use_own, use_ibt, use_garage61, or auto" }, false);
+    }
+
+    private (JsonObject Result, bool MapChanged) ActivateLocalReference(string key, double lengthM, IbtRefMeta pick, string reason)
+    {
+        GridLap? g;
+        double lapTime;
+        try
+        {
+            if (pick.Format == "csv")
+            {
+                var parsed = Garage61.ParseCsv(File.ReadAllText(pick.FullPath), lengthM);
+                if (parsed is not { } p)
+                    return (new JsonObject { ["error"] = $"could not parse telemetry CSV {pick.FileName}" }, false);
+                g = Analysis.Resample(p.Rows, lengthM);
+                lapTime = p.LapTime;
+            }
+            else
+            {
+                using var ibt = new IbtFile(pick.FullPath);
+                var best = ExtractBestCleanLap(ibt, lengthM, extractRows: true);
+                if (best is not { Rows: not null } b)
+                    return (new JsonObject { ["error"] = $"no clean full lap found inside {pick.FileName}" }, false);
+                g = Analysis.Resample(b.Rows, lengthM);
+                lapTime = b.Time;
+            }
+        }
+        catch (Exception e)
+        {
+            return (new JsonObject { ["error"] = $"failed reading {pick.FileName}: {e.Message}" }, false);
+        }
+        if (g is null) return (new JsonObject { ["error"] = $"could not resample {pick.FileName}" }, false);
+        var src = FormattableString.Invariant($"reference .{pick.Format}: {pick.Driver} ({lapTime:0.000}s, {pick.FileName})");
+        return ActivateGridReference(key, g, lapTime, src, "local_" + pick.Format, reason, pick.Driver, pick.FileName);
+    }
+
+    private async Task<(JsonObject Result, bool MapChanged)> ActivateGarage61ReferenceAsync(string key, double lengthM,
+        Garage61.LapMeta pick, string reason)
+    {
+        var (csv, err) = await Garage61.DownloadLapCsvAsync(pick.Id);
+        if (csv is null) return (new JsonObject { ["error"] = err ?? "Garage 61 download failed" }, false);
+        var parsed = Garage61.ParseCsv(csv, lengthM, pick.LapTime > 10 ? pick.LapTime : null);
+        if (parsed is not { } p)
+            return (new JsonObject { ["error"] = $"could not parse Garage 61 CSV for lap {pick.Id}" }, false);
+        var g = Analysis.Resample(p.Rows, lengthM);
+        if (g is null) return (new JsonObject { ["error"] = $"could not resample Garage 61 lap {pick.Id}" }, false);
+        var src = FormattableString.Invariant($"Garage 61: {pick.Driver} ({p.LapTime:0.000}s, lap {pick.Id})");
+        return ActivateGridReference(key, g, p.LapTime, src, "garage61", reason, pick.Driver, pick.Id);
+    }
+
+    private (JsonObject Result, bool MapChanged) ActivateGridReference(string key, GridLap g, double lapTime, string src,
+        string switchedTo, string reason, string driver, string item)
+    {
+        lock (Sync)
+        {
+            if (Key != key) return (new JsonObject { ["error"] = "session changed" }, false);
+            var mapChanged = false;
+            if (Corners.Count == 0)
+            {
+                Corners = Analysis.FindCorners(g);
+                SaveMap();
+                mapChanged = true;
+                Log.Info($"corner map built from reference: {Corners.Count} corners");
+            }
+            SaveGrid(TrackFile(".custom.npz"), g, lapTime, src);
+            (Ref, RefTime, RefIsCustom, RefIsProvisional, RefSource) = (g, lapTime, true, false, src);
+            BuildRefMetrics();
+            Log.Info($"reference switched to {src}");
+            var o = new JsonObject
+            {
+                ["switched_to"] = switchedTo, ["reason"] = reason, ["item"] = item,
+                ["driver"] = driver, ["ref_lap_s"] = Math.Round(lapTime, 3), ["ref_source"] = src,
+            };
+            if (OwnRefTime is { } own)
+            {
+                o["own_pb_s"] = Math.Round(own, 3);
+                o["delta_vs_own_s"] = Math.Round(lapTime - own, 3);
+            }
+            return (o, mapChanged);
+        }
+    }
+
+    // ------------------------------------------------------------------ consistency & theoretical best lap
+    /// <summary>Theoretical optimal lap (sum of driver's best clean corners) + per-corner braking/speed consistency.</summary>
+    public JsonObject ConsistencyReport()
+    {
+        lock (Sync)
+        {
+            if (History.Count == 0 && Laps.Count == 0)
+                return new JsonObject { ["error"] = "no laps or corners recorded yet" };
+
+            static double StdDev(List<double> xs)
+            {
+                var mean = xs.Average();
+                var v = xs.Sum(x => (x - mean) * (x - mean)) / xs.Count;
+                return Math.Sqrt(v);
+            }
+
+            var o = new JsonObject
+            {
+                ["ref_lap_s"] = RefTime is { } rt0 ? Math.Round(rt0, 3) : null,
+                ["ref_source"] = RefSource,
+                ["total_laps"] = Laps.Count,
+            };
+            var cleanLaps = Laps.Where(l => l.Valid).ToList();
+            o["clean_laps"] = cleanLaps.Count;
+            double? bestClean = null;
+            if (cleanLaps.Count > 0)
+            {
+                var times = cleanLaps.Select(l => l.Time).ToList();
+                bestClean = times.Min();
+                o["best_clean_lap_s"] = Math.Round(bestClean.Value, 3);
+                o["avg_clean_lap_s"] = Math.Round(times.Average(), 3);
+                if (times.Count >= 2) o["lap_time_std_s"] = Math.Round(StdDev(times), 3);
+            }
+
+            var cornerRows = new List<(double Score, JsonObject Row)>();
+            var sumBestLoss = 0.0;
+            var cornersWithClean = 0;
+            foreach (var c in Corners)
+            {
+                var passes = History.Where(b => b.S("id") == c.Id).ToList();
+                if (passes.Count == 0) continue;
+                var cleanPasses = passes.Where(b => !b.B("off_track")).ToList();
+                var losses = (cleanPasses.Count > 0 ? cleanPasses : passes).Select(b => b.D("loss_s") ?? 0).ToList();
+                var bestLoss = losses.Min();
+                var worstLoss = losses.Max();
+                var avgLoss = losses.Average();
+                if (cleanPasses.Count > 0) { sumBestLoss += bestLoss; cornersWithClean++; }
+                var offTracks = passes.Count(b => b.B("off_track"));
+                var brakes = passes.Select(b => (b["brake_start_m_from_lap_start"] as JsonObject)?.D("you"))
+                    .Where(v => v is not null).Select(v => v!.Value).ToList();
+                var vmins = passes.Select(b => (b["vmin_kmh"] as JsonObject)?.D("you"))
+                    .Where(v => v is not null).Select(v => v!.Value).ToList();
+
+                var row = new JsonObject
+                {
+                    ["corner"] = c.Label, ["passes"] = passes.Count,
+                    ["avg_loss_s"] = Math.Round(avgLoss, 2),
+                    ["best_loss_s"] = Math.Round(bestLoss, 2),
+                    ["worst_loss_s"] = Math.Round(worstLoss, 2),
+                    ["spread_s"] = Math.Round(worstLoss - bestLoss, 2),
+                };
+                if (brakes.Count >= 2) row["brake_std_m"] = Math.Round(StdDev(brakes), 1);
+                if (vmins.Count >= 2) row["vmin_std_kmh"] = Math.Round(StdDev(vmins), 1);
+                if (offTracks > 0) row["off_tracks"] = offTracks;
+                var score = (worstLoss - bestLoss) + Math.Max(0, avgLoss) * 0.5 + offTracks * 0.15;
+                cornerRows.Add((score, row));
+            }
+
+            if (RefTime is { } rt && cornersWithClean > 0)
+            {
+                var theo = rt + sumBestLoss;
+                if (bestClean is { } bc) theo = Math.Min(theo, bc);
+                o["theoretical_best_s"] = Math.Round(theo, 3);
+                if (bestClean is { } bc2) o["potential_gain_vs_best_s"] = Math.Round(Math.Max(0, bc2 - theo), 3);
+                o["potential_gain_vs_ref_s"] = Math.Round(rt - theo, 3);
+            }
+            o["corners_by_inconsistency"] = new JsonArray(cornerRows.OrderByDescending(x => x.Score).Take(8)
+                .Select(x => (JsonNode?)x.Row).ToArray());
+            return o;
+        }
+    }
+
+    // ------------------------------------------------------------------ compact CarSetup summary
+    /// <summary>Compact readable summary of the current CarSetup YAML section (1 call instead of exploring nested paths).</summary>
+    public string SetupSummary()
+    {
+        lock (Sync)
+        {
+            if (!Connected) return "sim not connected";
+            if (_ir.Session("CarSetup") is not JsonObject root) return "no CarSetup available in this session";
+            var lines = new List<string>();
+            void Walk(string prefix, JsonNode? node)
+            {
+                if (node is JsonObject obj)
+                {
+                    var scalars = new List<string>();
+                    foreach (var (k, v) in obj)
+                    {
+                        if (k == "UpdateCount" || v is null) continue;
+                        if (v is JsonValue)
+                        {
+                            var sv = v.ToString();
+                            if (!string.IsNullOrWhiteSpace(sv)) scalars.Add($"{k}={sv}");
+                        }
+                        else Walk(prefix == "" ? k : $"{prefix}.{k}", v);
+                    }
+                    if (scalars.Count > 0) lines.Add($"{(prefix == "" ? "Setup" : prefix)}: {string.Join(", ", scalars)}");
+                }
+                else if (node is JsonArray arr)
+                {
+                    for (var i = 0; i < arr.Count; i++) Walk($"{prefix}[{i}]", arr[i]);
+                }
+            }
+            Walk("", root);
+            if (lines.Count == 0) return "CarSetup is empty";
+            var text = string.Join("\n", lines);
+            return text.Length > 4500 ? text[..4500] + "\n...TRUNCATED (use session_info section=CarSetup with path for rest)" : text;
         }
     }
 

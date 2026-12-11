@@ -65,12 +65,13 @@ window, `dotnet run --project cli -- <command>` runs the same engine in a consol
 Everything about the driver stays on their PC in `Documents\LapVox`:
 
 ```
-.env                 the ElevenLabs key
-config.json          settings
-engineer/prefs.md    how the driver asked the engineer to behave
-engineer/driver.md   the engineer's own notes about the driver
-engineer/tracks/     per car and track: the engineer's notes (.md), the measured corner map (.json),
-                     the reference lap and the fastest rival lap (.npz)
+.env                    the ElevenLabs key (and optional GARAGE61_API_KEY)
+config.json             settings
+engineer/prefs.md       how the driver asked the engineer to behave
+engineer/driver.md      the engineer's own notes about the driver
+engineer/references/    optional official .ibt or Garage 61 .csv reference laps the coach can load
+engineer/tracks/        per car and track: the engineer's notes (.md), the measured corner map (.json),
+                        the reference lap, custom reference lap, and the fastest rival lap (.npz)
 logs/bridge.log      what it heard, what it said, how long it took
 ```
 
