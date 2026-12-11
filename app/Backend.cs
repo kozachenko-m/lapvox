@@ -99,11 +99,37 @@ public class Backend
         coach?.StopAsync().Wait(TimeSpan.FromSeconds(8));
     }
 
-    public void RadioCheck(string lang) => Task.Run(async () =>
+    public Task SendTextAsync(string phrase, string? lang = null)
+    {
+        CoachHost? coach;
+        lock (_gate) coach = _coach;
+        if (coach is not { Running: true }) return Task.CompletedTask;
+        return coach.Text(phrase, lang);
+    }
+
+    /// <summary>Short live session badge ("Toyota GR86 · Rudskogen · Ref 1:33.3") when connected to iRacing.</summary>
+    public string SessionSummary()
+    {
+        CoachHost? coach;
+        lock (_gate) coach = _coach;
+        var tel = coach?.Coach?.Tel;
+        if (tel is null || !tel.Connected || string.IsNullOrWhiteSpace(tel.TrackName)) return "";
+        var car = tel.CarName.Trim();
+        var track = tel.TrackName.Trim();
+        var refTxt = tel.RefTime is { } rt
+            ? $" · Ref {(int)(rt / 60)}:{rt % 60:00.0}"
+            : "";
+        return $"{car} · {track}{refTxt}";
+    }
+
+    public List<AudioDevice> ListInputs() => Audio.List(NAudio.CoreAudioApi.DataFlow.Capture);
+    public List<AudioDevice> ListOutputs() => Audio.List(NAudio.CoreAudioApi.DataFlow.Render);
+
+    public async Task RadioCheckAsync(string lang)
     {
         try { await CoachHost.Say("Radio check. Loud and clear.", lang); }
         catch (Exception e) { Log.Error("radio check failed", e); }
-    });
+    }
 
     public static bool IracingRunning()
     {
