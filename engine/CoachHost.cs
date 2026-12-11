@@ -11,7 +11,7 @@ namespace RaceEngineer.Engine;
 public sealed record ProbeResult(AgentStatus Agent, List<AudioDevice> Inputs, List<AudioDevice> Outputs, List<string> Languages);
 
 /// <summary>
-/// Runs one coach inside the current process: telemetry, voice, the two agent sessions and the tool server.
+/// Runs one coach inside the current process: telemetry, voice, the agent session and the tool server.
 /// The window (or the dev console) creates it, calls Start, and later StopAsync.
 /// </summary>
 public sealed class CoachHost
@@ -110,7 +110,7 @@ public sealed class CoachHost
         return loop.Run(() => coach.RadioTurn(phrase, lang ?? Settings.Load().Language));
     }
 
-    /// <summary>Completes when both sessions are warm and the greeting has been spoken.</summary>
+    /// <summary>Completes when the session is warm and the greeting has been spoken.</summary>
     public Task Ready => _ready.Task;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -135,7 +135,7 @@ public sealed class CoachHost
         tel.Start();
         var tasks = new List<Task>
         {
-            coach.Radio.Run(ct), coach.Writer.Run(ct), coach.RunWriter(ct), coach.RunScheduler(ct),
+            coach.Radio.Run(ct), coach.RunScheduler(ct),
         };
         if (mouth is not null) tasks.Add(mouth.Run(ct));
         try
@@ -149,7 +149,9 @@ public sealed class CoachHost
             if (_voice)
             {
                 Log.Info("listening");
-                tasks.Add(new Ears(cfg, mouth, coach.OnPhrase, coach.OnPartial).Run(ct));
+                tasks.Add(new Ears(cfg, mouth,
+                    (text, lang) => loop.Post(() => coach.OnPhrase(text, lang)),
+                    partial => loop.Post(() => coach.OnPartial(partial))).Run(ct));
             }
             await await Task.WhenAny(tasks);                 // runs until cancelled; any task ending early is an error
         }

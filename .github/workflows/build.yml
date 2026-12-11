@@ -42,7 +42,7 @@ jobs:
       - name: Smoke test the engine
         shell: pwsh
         run: |
-          foreach ($f in "LapVox.exe", "RaceEngineer.Engine.dll", "config.json", "engineer/RADIO.md", "engineer/WRITER.md") {
+          foreach ($f in "LapVox.exe", "RaceEngineer.Engine.dll", "config.json", "engineer/RADIO.md") {
             if (-not (Test-Path "dist/LapVox/$f")) { throw "$f is missing from the app" }
           }
           # the installer must install without questions and put the app where the shortcuts point

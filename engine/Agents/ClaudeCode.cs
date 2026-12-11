@@ -88,10 +88,11 @@ public sealed class ClaudeCodeBackend : IAgentBackend
 
     public IAgentSession Open(AgentSessionOptions options) => new Session(options);
 
+    // Keep only the built-in tools a race engineer actually uses: omitting notebook/todo/plan/skill tools trims
+    // thousands of schema tokens from the prompt and keeps every turn under 3 seconds.
     private static readonly string[] BuiltInTools =
     {
-        "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "PowerShell", "Agent", "Task",
-        "TodoWrite", "NotebookEdit", "ToolSearch", "Skill",
+        "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "Bash",
     };
 
     private sealed class Session : IAgentSession
@@ -126,7 +127,11 @@ public sealed class ClaudeCodeBackend : IAgentBackend
                 args.Add(a);
             var allowed = new List<string>();
             if (_o.Tools == ToolAccess.None) args.Add("--tools=");
-            else allowed.AddRange(BuiltInTools);
+            else
+            {
+                args.Add("--tools=" + string.Join(",", BuiltInTools));
+                allowed.AddRange(BuiltInTools);
+            }
             if (_o.Mcp.Count > 0)
             {
                 var servers = new JsonObject();

@@ -5,10 +5,14 @@ Everything here is for people who want to build the app or change how it works. 
 
 ## How it works
 
-<p align="center"><img src="how-it-works.svg" alt="Architecture: microphone and telemetry in, two Claude sessions, voice out" width="100%"></p>
+<p align="center"><img src="how-it-works.svg" alt="Architecture: microphone and telemetry in, one Claude session, voice out" width="100%"></p>
 
-Code does the maths and the timing. Claude only writes the words. A cue is released so that it ends before
-your braking point, and never while you are braking, cornering, off track, in traffic or under yellow.
+There is one Claude session, and everything goes into that one chat: what you say, and one raw line about
+every corner you drive (time against your reference, brake point, pressure, speeds, rotation, slip, and a
+pointer to the full recording of that pass). Claude decides whether to say anything, so it always knows what
+you asked for and what it already told you. Code does the maths and the timing: a sentence is released so that
+it ends before your braking point, and never while you are braking, cornering, off track, in traffic or under
+yellow. Every sample of the session is kept in memory, and the engineer can look up any corner on any lap.
 
 ## Where things live
 
@@ -16,7 +20,7 @@ your braking point, and never while you are braking, cornering, off track, in tr
 app/           the window: a native WinUI 3 app (C#). Checks, Start / Stop, settings.
 engine/        the coach: telemetry, lap maths, voice, agent sessions (C#, no UI)
 cli/           a console for the same engine: text mode, replays of recorded sessions, checks
-engineer/      RADIO.md and WRITER.md, the two prompts. Edit them to change how it talks.
+engineer/      RADIO.md, the prompt. Edit it to change how the engineer talks and what it comments on.
 build.ps1      builds everything into dist\LapVox
 ```
 
@@ -94,9 +98,8 @@ only the keys you want to change. It overrides the defaults in `config.json` and
 | `proactive` | `true` | Cues without being asked |
 | `after_corner` | `true` | Remarks right after a corner |
 | `max_cues_per_lap` | `3` | Limit for cues before corners |
-| `min_loss_s` | `0.12` | Time lost in a corner before it is worth a cue |
 | `barge_in` | `false` | Your voice interrupts the engineer. Use only with closed headphones |
-| `radio_model` / `writer_model` | `"sonnet"` | Claude model for each session |
+| `radio_model` | `"sonnet"` | Claude model of the engineer |
 
 ## What the engineer is allowed to do
 

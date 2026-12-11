@@ -44,6 +44,7 @@ public sealed class Telemetry
 
     public Action<JsonObject>? OnCorner;
     public Action<LapInfo>? OnLap;
+    public Action<JsonObject>? OnIncident;
     public Action? OnSession, OnFinish;
 
     public bool Connected { get; private set; }
@@ -72,12 +73,15 @@ public sealed class Telemetry
     };
 
     private readonly List<double> _fuelUsed = new();
+    private readonly List<(int Lap, double Used)> _lapFuel = new();
     private List<double[]> _buf = new();
+    private int _bufLap;
     // Everything the driver has driven on this car and track since the app started, at 60 Hz, across laps,
     // off-tracks and sessions (practice, qualifying, race): what the engineer looks back at. At = seconds on one
     // continuous clock, because the sim's session time starts again with every session.
     private sealed record Past(int Lap, double[] Row, double Slip, double LatG, double At);
     private readonly List<Past> _past = new();
+    private readonly Dictionary<int, List<(int Start, int End)>> _lapSpans = new();
     private const int PastMax = 60 * 60 * 60 * 5;                    // five hours of driving, about 150 MB
     private double? _lapFuel0;
     private bool _lapValid = true;
@@ -168,8 +172,8 @@ public sealed class Telemetry
         LengthM = double.Parse((wk.S("TrackLength") ?? "0 km").Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) * 1000;
         TankL = (di.D("DriverCarFuelMaxLtr") ?? 0) * (di.D("DriverCarMaxFuelPct") ?? 1);
         (Corners, Ref, RefTime, RefMetrics) = (new(), null, null, new());
-        History.Clear(); Laps.Clear(); _fuelUsed.Clear(); _past.Clear();
-        (_buf, _nextCorner) = (new(), 0);
+        History.Clear(); Laps.Clear(); _fuelUsed.Clear(); _lapFuel.Clear(); _past.Clear(); _lapSpans.Clear();
+        (_buf, _bufLap, _nextCorner) = (new(), 0, 0);
         var (map, reference) = (TrackFile(".json"), TrackFile(".ref.npz"));
         if (File.Exists(map))
         {
@@ -416,6 +420,8 @@ public sealed class Telemetry
                 var (me, cls, pos) = (_ir.I("PlayerCarIdx")!.Value, _ir.IArr("CarIdxClass")!, _ir.IArr("CarIdxClassPosition")!);
                 var (best, last, f2) = (_ir.Arr("CarIdxBestLapTime")!, _ir.Arr("CarIdxLastLapTime")!, _ir.Arr("CarIdxF2Time")!);
                 var (pit, laps) = (_ir.IArr("CarIdxOnPitRoad")!, _ir.IArr("CarIdxLapCompleted")!);
+                var myLast = last[me] > 0 ? last[me] : (double?)null;
+                var myBest = best[me] > 0 ? best[me] : (double?)null;
                 var rows = new List<JsonObject>();
                 foreach (var d in _ir.Session("DriverInfo")!["Drivers"]!.AsArray())
                 {
@@ -426,8 +432,16 @@ public sealed class Telemetry
                         ["pos"] = pos[k], ["driver"] = d.S("UserName") ?? "", ["car_no"] = d.S("CarNumber") ?? "",
                         ["irating"] = d!["IRating"]?.DeepClone(), ["license"] = d["LicString"]?.DeepClone(), ["laps"] = laps[k],
                     };
-                    if (best[k] > 0) r["best_lap_s"] = Math.Round(best[k], 3);
-                    if (last[k] > 0) r["last_lap_s"] = Math.Round(last[k], 3);
+                    if (best[k] > 0)
+                    {
+                        r["best_lap_s"] = Math.Round(best[k], 3);
+                        if (k != me && myBest is { } mb) r["best_vs_you_s"] = Math.Round(best[k] - mb, 3);
+                    }
+                    if (last[k] > 0)
+                    {
+                        r["last_lap_s"] = Math.Round(last[k], 3);
+                        if (k != me && myLast is { } ml) r["last_vs_you_s"] = Math.Round(last[k] - ml, 3);
+                    }
                     if (pos[k] > 0 && pos[me] > 0 && k != me) r["gap_to_driver_s"] = Math.Round(f2[k] - f2[me], 1);
                     if (pit[k] != 0) r["in_pits"] = true;
                     if (k == me) r["is_driver"] = true;
@@ -473,7 +487,14 @@ public sealed class Telemetry
             if (Incidents.Count > 6) Incidents.RemoveRange(0, Incidents.Count - 6);
             var near = string.Join(", ", rep["cars_nearby"]!.AsArray().Select(c => c.S("car")));
             Log.Info($"incident {pts}x lap {lap} at {rep.S("where")}: near {(near == "" ? "nobody" : near)}");
+            OnIncident?.Invoke((JsonObject)rep.DeepClone());
         }
+    }
+
+    private bool IsSoloSession(Snap? s)
+    {
+        var st = SessionType(s);
+        return st.Contains("Lone", StringComparison.OrdinalIgnoreCase) || st.Contains("Testing", StringComparison.OrdinalIgnoreCase);
     }
 
     public JsonObject? IncidentReport(double? at = null)
@@ -484,6 +505,7 @@ public sealed class Telemetry
             var tr = _trace.Where(r => t0 - 8 <= r.T && r.T <= t0 + 4).ToList();
             if (tr.Count < 20) return null;
             var (len, me, cars) = (LengthM, tr[^1].Me, tr.Min(r => r.Pcts.Length));
+            var solo = IsSoloSession(Snap);
             int At(double dt)
             {
                 var best = 0;
@@ -509,15 +531,15 @@ public sealed class Telemetry
             for (var k = 0; k < cars; k++)
             {
                 near[k] = double.NaN;
-                if (b <= a || k == me) continue;
+                if (solo || b <= a || k == me) continue;
                 for (var r = a; r <= b; r++)
                 {
                     var v = Math.Abs(Rel(r, k));
                     if (!double.IsNaN(v) && (double.IsNaN(near[k]) || v < near[k])) near[k] = v;
                 }
             }
-            var order = Enumerable.Range(0, cars).Where(k => !double.IsNaN(near[k]) && near[k] < 35)
-                .OrderBy(k => near[k]).Take(5).ToList();
+            var order = solo ? new List<int>()
+                : Enumerable.Range(0, cars).Where(k => !double.IsNaN(near[k]) && near[k] < 35).OrderBy(k => near[k]).Take(5).ToList();
             var dist0 = tr[At(0)].Pct * len;
             var c = CornerAt(dist0);
             JsonObject Point(double step, int k, bool own)
@@ -545,18 +567,60 @@ public sealed class Telemetry
                         .Select(s => (JsonNode?)Point(s, k, false)).ToArray()),
                 });
             }
-            return new JsonObject
+            var report = new JsonObject
             {
                 ["where"] = c is not null ? c.Label : $"{dist0:0} m into the lap",
                 ["driver"] = new JsonArray(steps.Select(s => (JsonNode?)Point(s, me, true)).ToArray()),
                 ["cars_nearby"] = nearby,
                 ["legend"] = "t = seconds relative to the incident (0 = incident counted). rel_m = along-track " +
-                             "distance to the driver: + ahead of him, - behind. Position only: no lateral data, no " +
-                             "contact flag, speeds +-5 km/h. A car far faster than the cars around it into a " +
-                             "braking zone missed its braking; rel_m shrinking to ~0 from behind = it ran into " +
-                             "the car ahead.",
+                             "distance to the driver: + ahead of him, - behind. Position only for other cars (no lateral data, no " +
+                             "contact flag, speeds +-5 km/h); driver_inputs has his own exact 60 Hz pedals, steer, yaw and slip.",
             };
+            if (solo) report["solo_session"] = "Lone Qualify / Testing: no other physical cars are on track with the driver";
+            if (DriverInputsAround(t0) is { } inputs) report["driver_inputs"] = inputs;
+            return report;
         }
+    }
+
+    /// <summary>Compact summary of the driver's own 60 Hz pedals, steering, yaw and slip around session time t0.</summary>
+    private JsonObject? DriverInputsAround(double t0)
+    {
+        if (_past.Count == 0) return null;
+        // search backwards from the end (recent samples share the current session clock)
+        var win = new List<Past>();
+        for (var i = _past.Count - 1; i >= 0; i--)
+        {
+            var st = _past[i].Row[Analysis.Time];
+            if (st < t0 - 6.0 && win.Count > 0) break;
+            if (st >= t0 - 5.0 && st <= t0 + 2.5) win.Add(_past[i]);
+            if (win.Count == 0 && _past.Count - i > 60 * 90) break;
+        }
+        if (win.Count < 5) return null;
+        win.Reverse();
+        var (peakBrake, maxSlip, absOn, offTrack) = (0.0, 0.0, false, false);
+        var samples = new JsonArray();
+        var step = Math.Max(1, win.Count / 18);
+        for (var i = 0; i < win.Count; i++)
+        {
+            var p = win[i];
+            var r = p.Row;
+            peakBrake = Math.Max(peakBrake, r[3]);
+            if (r[2] > 5 && Math.Abs(p.Slip) > Math.Abs(maxSlip)) maxSlip = p.Slip;
+            if (r[8] > 0.5) absOn = true;
+            if (r[Analysis.Surf] != Analysis.OnTrack) offTrack = true;
+            if (i % step != 0 && i != win.Count - 1) continue;
+            samples.Add(FormattableString.Invariant(
+                $"t={r[Analysis.Time] - t0:+0.0;-0.0}s {r[0]:0}m {r[2] * 3.6:0}kmh brk={r[3] * 100:0}% thr={r[4] * 100:0}% str={r[5] * 180 / Math.PI:0}deg yaw={r[7] * 180 / Math.PI:0} slip={p.Slip:0.0}deg") +
+                (r[8] > 0.5 ? " ABS" : "") + (r[Analysis.Surf] != Analysis.OnTrack ? " OFF" : ""));
+        }
+        return new JsonObject
+        {
+            ["peak_brake_pct"] = (int)Math.Round(peakBrake * 100),
+            ["max_slip_deg"] = Math.Round(maxSlip, 1),
+            ["abs_triggered"] = absOn,
+            ["off_track"] = offTrack,
+            ["samples"] = samples,
+        };
     }
 
     // ------------------------------------------------------------------ everything the SDK exposes
@@ -745,7 +809,7 @@ public sealed class Telemetry
         }
         if (!s.OnTrack)
         {
-            (_buf, _prevPct, _nextCorner) = (new(), null, 0);
+            (_buf, _bufLap, _prevPct, _nextCorner) = (new(), 0, null, 0);
             return;
         }
         var row = new double[Channels.Length];
@@ -757,11 +821,18 @@ public sealed class Telemetry
             at = _past[^1].At + (dt is > 0 and < 7200 ? dt : 1.0 / 60);       // a new session restarts the sim's clock
         }
         var (vx, vy) = (ir.D("VelocityX") ?? 0.0, ir.D("VelocityY") ?? 0.0);
+        var idx = _past.Count;
         _past.Add(new Past(s.Lap, row, Math.Abs(vx) > 3 ? Math.Atan2(vy, vx) * 180 / Math.PI : 0, (ir.D("LatAccel") ?? 0.0) / 9.81, at));
-        if (_past.Count > PastMax + 36000) _past.RemoveRange(0, _past.Count - PastMax);
+        IndexPast(s.Lap, idx);
+        if (_past.Count > PastMax + 36000)
+        {
+            _past.RemoveRange(0, _past.Count - PastMax);
+            RebuildLapSpans();
+        }
         if (_prevPct is > 0.9 && s.Pct < 0.1) FinishLap(s);
         _prevPct = s.Pct;
-        if (_buf.Count == 0) (_lapFuel0, _lapValid) = (s.Fuel, true);
+        if (_buf.Count == 0) (_lapFuel0, _lapValid, _bufLap) = (s.Fuel, true, s.Lap);
+        else if (s.Lap > 0) _bufLap = s.Lap;
         _buf.Add(row);
         if (s.Surface != Ir.OnTrack || s.PitRoad) _lapValid = false;
         // corner finished?
@@ -799,10 +870,29 @@ public sealed class Telemetry
         }
     }
 
+    private void IndexPast(int lap, int idx)
+    {
+        if (!_lapSpans.TryGetValue(lap, out var spans))
+        {
+            _lapSpans[lap] = new List<(int, int)> { (idx, idx + 1) };
+            return;
+        }
+        var last = spans[^1];
+        if (last.End == idx) spans[^1] = (last.Start, idx + 1);
+        else spans.Add((idx, idx + 1));
+    }
+
+    private void RebuildLapSpans()
+    {
+        _lapSpans.Clear();
+        for (var i = 0; i < _past.Count; i++) IndexPast(_past[i].Lap, i);
+    }
+
     // ------------------------------------------------------------------ laps and corners
     private void CornerDone(Corner c, Snap s)
     {
-        var g = Analysis.Resample(_buf, LengthM);
+        var lo = Math.Min(c.BrakeLo ?? c.SegStart - 120, c.SegStart) - 25;
+        var g = Analysis.ResampleRange(_buf, lo, c.SegEnd + 15, LengthM);
         if (g is null || !RefMetrics.TryGetValue(c.Id, out var reference)) return;
         if (Analysis.Metrics(g, c) is not { } me) return;
         var blk = Analysis.Compare(c, me, reference);
@@ -817,6 +907,10 @@ public sealed class Telemetry
         catch (Exception e) { Log.Error("rival compare failed", e); }
         blk["lap"] = s.Lap;
         blk["id"] = c.Id;
+        var slip = 0.0;                                               // largest sideways angle on this pass
+        for (var i = _past.Count - 1; i >= 0 && _past[i].Lap == s.Lap && _past[i].Row[Analysis.Dist] >= c.SegStart; i--)
+            if (_past[i].Row[2] > 8 && Math.Abs(_past[i].Slip) > Math.Abs(slip)) slip = _past[i].Slip;
+        blk["max_slip_deg"] = Math.Round(slip, 1);
         if (History.LastOrDefault(b => b.S("id") == c.Id) is { } before && Analysis.Progress(before, blk) is { } change)
             blk["vs_your_previous_pass"] = change;
         History.Add(blk);
@@ -835,7 +929,8 @@ public sealed class Telemetry
     {
         if ((s.SessionState ?? 0) >= 5) Finish(s);
         var buf = _buf;
-        (_buf, _nextCorner) = (new(), 0);
+        var finishedLap = _bufLap > 0 ? _bufLap : Math.Max(0, s.Lap - 1);
+        (_buf, _bufLap, _nextCorner) = (new(), 0, 0);
         if (buf.Count < 600) return;
         var full = buf[0][Analysis.Dist] < 60 && buf[^1][Analysis.Dist] > LengthM - 60;
         var lapTime = buf[^1][Analysis.Time] - buf[0][Analysis.Time] + 1.0 / 60;
@@ -847,9 +942,11 @@ public sealed class Telemetry
             {
                 _fuelUsed.Add(used);
                 if (_fuelUsed.Count > 5) _fuelUsed.RemoveRange(0, _fuelUsed.Count - 5);
+                _lapFuel.Add((finishedLap, Math.Round(used, 3)));
+                if (_lapFuel.Count > 80) _lapFuel.RemoveRange(0, _lapFuel.Count - 80);
             }
         }
-        var lap = new LapInfo { Lap = s.Lap - 1, Time = Math.Round(lapTime, 3), Valid = valid };
+        var lap = new LapInfo { Lap = finishedLap, Time = Math.Round(lapTime, 3), Valid = valid };
         Laps.Add(lap);
         if (valid)
         {
@@ -955,10 +1052,10 @@ public sealed class Telemetry
                     st["fuel_laps"] = Math.Round(fuel / perLap, 1);
                 }
             }
-            if (left is { } lapsLeft)
+            if (left is { } lapsLeft && s.OnTrack)
             {
                 st["laps_left"] = lapsLeft;
-                if (fpl is { } perLap && s.Fuel is { } f)
+                if (fpl is { } perLap && s.Fuel is { } f && f > 0.05 && SessionType(s).Contains("race", StringComparison.OrdinalIgnoreCase))
                 {
                     st["fuel_needed_to_finish_l"] = Math.Round(perLap * lapsLeft, 1);
                     st["fuel_to_add_l"] = Math.Max(0, (int)Math.Ceiling(perLap * (lapsLeft + 0.5) - f));
@@ -987,14 +1084,6 @@ public sealed class Telemetry
             }
             catch { }
             if (CornerAt(s.Dist) is { } now) st["now_in"] = now.Id;
-            if (History.Count > 0) st["last_corner"] = History[^1].DeepClone();
-            if (History.Count > 1)                                     // the ones before it, newest first
-                st["corners_before_that"] = new JsonArray(History.AsEnumerable().Reverse().Skip(1).Take(3).Select(b =>
-                {
-                    var copy = (JsonObject)b.DeepClone();
-                    copy.Remove("rival");
-                    return (JsonNode?)copy;
-                }).ToArray());
             return st;
         }
     }
@@ -1005,28 +1094,24 @@ public sealed class Telemetry
     /// pass, 1 for the one before), a stretch of a lap by distance, or a time window that started secondsAgo and
     /// lasts seconds. Needs no reference lap.
     /// </summary>
-    public string DrivingTrace(string? cornerId, int back, int? lap, double secondsAgo, double seconds, double? fromM, double? toM)
+    public string DrivingTrace(string? cornerId, int back, int? lap, double secondsAgo, double seconds, double? fromM, double? toM,
+        bool compareRef = false)
     {
         lock (Sync)
         {
             if (_past.Count < 30) return "nothing recorded yet: he has not driven since the app started";
+            var minLap = _lapSpans.Count > 0 ? _lapSpans.Keys.Min() : _past[0].Lap;
             var covers = $"the recording holds everything he drove since the app started: {_past[^1].At / 60:0} min, " +
-                         $"laps {_past.Min(p => p.Lap)}-{_past[^1].Lap}";
-            // [from, to) index runs of one lap inside a distance band, oldest first
-            List<(int From, int To)> Runs(double a, double b, int? onLap)
+                         $"laps {minLap}-{_past[^1].Lap}";
+            // [from, to) index runs of one lap inside a distance band using O(1) lap spans
+            List<(int From, int To)> RunsInSpan(int spanStart, int spanEnd, double a, double b)
             {
                 var runs = new List<(int, int)>();
                 var start = -1;
-                for (var i = 0; i <= _past.Count; i++)
+                for (var i = spanStart; i <= spanEnd; i++)
                 {
-                    var inside = i < _past.Count && _past[i].Row[Analysis.Dist] >= a && _past[i].Row[Analysis.Dist] <= b
-                                 && (onLap is null || _past[i].Lap == onLap);
-                    if (inside && start >= 0 && _past[i].Lap != _past[start].Lap)
-                    {
-                        if (i - start >= 30) runs.Add((start, i));
-                        start = i;
-                    }
-                    else if (inside && start < 0) start = i;
+                    var inside = i < spanEnd && _past[i].Row[Analysis.Dist] >= a && _past[i].Row[Analysis.Dist] <= b;
+                    if (inside && start < 0) start = i;
                     else if (!inside && start >= 0)
                     {
                         if (i - start >= 30) runs.Add((start, i));
@@ -1035,12 +1120,47 @@ public sealed class Telemetry
                 }
                 return runs;
             }
+            List<(int From, int To)> Runs(double a, double b, int? onLap, int maxNewest = int.MaxValue)
+            {
+                var runs = new List<(int, int)>();
+                if (onLap is { } targetLap)
+                {
+                    if (_lapSpans.TryGetValue(targetLap, out var spans))
+                        foreach (var (s0, s1) in spans) runs.AddRange(RunsInSpan(s0, s1, a, b));
+                    return runs;
+                }
+                // walk spans newest-first so latest passes return in microseconds
+                var ordered = _lapSpans.Values.SelectMany(x => x).OrderByDescending(x => x.Start);
+                foreach (var (s0, s1) in ordered)
+                {
+                    var sub = RunsInSpan(s0, s1, a, b);
+                    for (var i = sub.Count - 1; i >= 0; i--)
+                    {
+                        runs.Add(sub[i]);
+                        if (runs.Count >= maxNewest) break;
+                    }
+                    if (runs.Count >= maxNewest) break;
+                }
+                runs.Reverse();
+                return runs;
+            }
+            int BinarySearchAt(double target)
+            {
+                var (lo, hi) = (0, _past.Count);
+                while (lo < hi)
+                {
+                    var mid = (lo + hi) >> 1;
+                    if (_past[mid].At < target) lo = mid + 1;
+                    else hi = mid;
+                }
+                return lo;
+            }
             var (from, to, what) = (0, 0, "");
             if (!string.IsNullOrEmpty(cornerId))
             {
                 if (Corners.FirstOrDefault(c => c.Id == cornerId) is not { } c)
                     return $"unknown corner {cornerId}; known: {(Corners.Count > 0 ? string.Join(", ", Corners.Select(x => x.Id)) : "none - no corner map yet, use seconds_ago or lap with from_m/to_m instead")}";
-                var runs = Runs(fromM ?? c.SegStart - 40, toM ?? c.SegEnd + 20, lap);
+                var runs = Runs(fromM ?? c.SegStart - 40, toM ?? c.SegEnd + 20, lap, lap is null ? back + 1 : int.MaxValue);
                 if (runs.Count == 0) return $"no pass through {cornerId}{(lap is null ? "" : $" on lap {lap}")} is recorded; {covers}";
                 if (lap is null && back >= runs.Count) return $"only {runs.Count} pass(es) through {cornerId} are recorded; passes_back max {runs.Count - 1}";
                 (from, to) = runs[lap is null ? runs.Count - 1 - back : runs.Count - 1];
@@ -1058,16 +1178,19 @@ public sealed class Telemetry
             {
                 var now = _past[^1].At;
                 var (t0, t1) = (now - secondsAgo, now - secondsAgo + seconds);
-                from = _past.FindIndex(r => r.At >= t0);
-                to = _past.FindLastIndex(r => r.At <= t1) + 1;
-                if (from < 0 || to - from < 10) return $"nothing was driven in that window; {covers}";
+                from = BinarySearchAt(t0);
+                to = BinarySearchAt(t1 + 1e-6);
+                if (from >= _past.Count || to - from < 10) return $"nothing was driven in that window; {covers}";
                 what = $"from {now - _past[from].At:0} s ago to {now - _past[to - 1].At:0} s ago, lap {_past[from].Lap}";
             }
             var step = Math.Max(1, (to - from) / 60);
+            var withRef = compareRef && Ref is not null;
             var sb = new StringBuilder();
             sb.Append("HOW HE DROVE: ").Append(what).Append(" | ").Append(covers).Append('\n');
             sb.Append("columns: lap_dist_m, seconds_from_start, kmh, brake_pct, throttle_pct, steer_deg (+ = left), gear, ")
-              .Append("yaw_deg_per_s, slip_deg (car's sideways angle; large = sliding), lat_g, flags\n");
+              .Append("yaw_deg_per_s, slip_deg (car's sideways angle; large = sliding), lat_g")
+              .Append(withRef ? ", ref_kmh, ref_brake_pct, ref_thr_pct" : "")
+              .Append(", flags\n");
             var t = _past[from].At;
             var (vmin, vmax, peak, slip) = (double.MaxValue, 0.0, 0.0, 0.0);
             for (var i = from; i < to; i++)
@@ -1077,8 +1200,14 @@ public sealed class Telemetry
                 if (r[2] > 8 && Math.Abs(p.Slip) > Math.Abs(slip)) slip = p.Slip;
                 if ((i - from) % step != 0 && i != to - 1) continue;
                 var flags = (r[8] > 0.5 ? " ABS" : "") + (r[Analysis.Surf] != Analysis.OnTrack ? " OFF-TRACK" : "");
+                var refCol = "";
+                if (withRef && Ref is { } rf)
+                {
+                    var ri = Math.Clamp((int)Math.Round(r[0]) - rf.X0, 0, rf.N - 1);
+                    refCol = FormattableString.Invariant($", {rf.Speed[ri] * 3.6:0}, {rf.Brake[ri] * 100:0}, {rf.Thr[ri] * 100:0}");
+                }
                 sb.Append(FormattableString.Invariant(
-                    $"{r[0]:0}, {p.At - t:0.0}, {r[2] * 3.6:0}, {r[3] * 100:0}, {r[4] * 100:0}, {r[5] * 180 / Math.PI:0}, {r[6]:0}, {r[7] * 180 / Math.PI:0}, {p.Slip:0.0}, {p.LatG:0.0},{flags}\n"));
+                    $"{r[0]:0}, {p.At - t:0.0}, {r[2] * 3.6:0}, {r[3] * 100:0}, {r[4] * 100:0}, {r[5] * 180 / Math.PI:0}, {r[6]:0}, {r[7] * 180 / Math.PI:0}, {p.Slip:0.0}, {p.LatG:0.0}{refCol},{flags}\n"));
             }
             sb.Append(FormattableString.Invariant(
                 $"summary: speed {vmin:0}-{vmax:0} km/h, peak brake {peak * 100:0} %, largest slip {slip:0.0} deg, {_past[to - 1].At - t:0.0} s long"));
@@ -1137,29 +1266,416 @@ public sealed class Telemetry
         }
     }
 
-    // ------------------------------------------------------------------ pit commands
-    public string Pit(string item, int value = 0, bool dryRun = true)
+    // ------------------------------------------------------------------ rich car, pitbox, fuel & stint queries
+    private SortedDictionary<int, string> TyreCompoundNames()
     {
-        if (item == "tires") return string.Join("; ", new[] { "lf", "rf", "lr", "rr" }.Select(k => Pit(k, value, dryRun)));
-        if (!Ir.Pit.TryGetValue(item, out var mode)) return $"rejected: unknown item '{item}'";
+        var names = new SortedDictionary<int, string>();
+        try
+        {
+            if (_ir.Session("DriverInfo")?["DriverTires"] is JsonArray tyres)
+                foreach (var t in tyres) names[(int)t.D("TireIndex")!.Value] = t.S("TireCompoundType") ?? "";
+        }
+        catch { }
+        return names;
+    }
+
+    private JsonObject ReadPitServiceObject()
+    {
+        var fl = (int)(_ir.D("PitSvFlags") ?? 0);
+        var tires = new JsonArray();
+        foreach (var (name, bit) in new[] { ("LF", 1), ("RF", 2), ("LR", 4), ("RR", 8) })
+            if ((fl & bit) != 0) tires.Add(name);
+        var pressures = new JsonObject();
+        foreach (var (k, v) in new[] { ("lf", "PitSvLFP"), ("rf", "PitSvRFP"), ("lr", "PitSvLRP"), ("rr", "PitSvRRP") })
+            if (_ir.D(v) is { } p and > 0) pressures[k] = Math.Round(p, 1);
+        var o = new JsonObject
+        {
+            ["fuel_enabled"] = (fl & 0x10) != 0,
+            ["fuel_to_add_l"] = Math.Round(_ir.D("PitSvFuel") ?? 0, 1),
+            ["tires_queued"] = tires,
+            ["windshield"] = (fl & 0x20) != 0,
+            ["fast_repair"] = (fl & 0x40) != 0,
+        };
+        if (pressures.Count > 0) o["pressures_kpa"] = pressures;
+        if (_ir.I("PitSvTireCompound") is { } comp)
+        {
+            var names = TyreCompoundNames();
+            o["compound_index"] = comp;
+            if (names.TryGetValue(comp, out var cn)) o["compound_name"] = cn;
+        }
+        return o;
+    }
+
+    /// <summary>Complete pitbox state: queued service, repair timers, fast repairs, fuel target, pit limit.</summary>
+    public JsonObject PitStatus(bool dryRun)
+    {
+        lock (Sync)
+        {
+            if (!Connected || Snap is not { } s) return new JsonObject { ["error"] = "sim not connected" };
+            var o = new JsonObject
+            {
+                ["in_car"] = s.OnTrack,
+                ["on_pit_road"] = s.PitRoad,
+                ["in_pit_stall"] = _ir.B("PlayerCarInPitStall"),
+                ["pitstop_active"] = _ir.B("PitstopActive"),
+                ["pit_dry_run"] = dryRun,
+                ["queued_service"] = ReadPitServiceObject(),
+                ["repair_left_s"] = Math.Round(_ir.D("PitRepairLeft") ?? 0, 1),
+                ["opt_repair_left_s"] = Math.Round(_ir.D("PitOptRepairLeft") ?? 0, 1),
+                ["fast_repair_available"] = _ir.I("FastRepairAvailable") ?? 0,
+                ["fast_repair_used"] = _ir.I("FastRepairUsed") ?? 0,
+            };
+            if (_ir.Session("WeekendInfo")?.S("TrackPitSpeedLimit") is { } lim) o["pit_speed_limit"] = lim;
+            var names = TyreCompoundNames();
+            if (names.Count > 0)
+                o["available_compounds"] = new JsonArray(names.Select(kv => (JsonNode?)$"{kv.Key}={kv.Value}").ToArray());
+            if (s.Fuel is { } fuel) o["fuel_l"] = Math.Round(fuel, 1);
+            if (TankL > 0) o["tank_capacity_l"] = Math.Round(TankL, 1);
+            var (fpl, left) = (FuelPerLap(), LapsLeft());
+            if (fpl is { } perLap) o["fuel_per_lap_l"] = Math.Round(perLap, 2);
+            if (left is { } lapsLeft) o["laps_left"] = lapsLeft;
+            if (fpl is { } p && left is { } l && s.Fuel is { } f && f > 0.05)
+                o["fuel_to_add_to_finish_l"] = Math.Max(0, (int)Math.Ceiling(p * (l + 0.5) - f));
+            return o;
+        }
+    }
+
+    /// <summary>Detailed fuel burn, range, stops needed, fuel-saving target, and pit window.</summary>
+    public JsonObject FuelStrategy()
+    {
+        lock (Sync)
+        {
+            if (!Connected || Snap is not { } s) return new JsonObject { ["error"] = "sim not connected" };
+            var o = new JsonObject
+            {
+                ["session"] = SessionType(s),
+                ["lap"] = s.Lap,
+                ["fuel_l"] = s.Fuel is { } f0 ? Math.Round(f0, 2) : null,
+                ["tank_capacity_l"] = TankL > 0 ? Math.Round(TankL, 1) : null,
+                ["pit_fuel_queued_l"] = Math.Round(_ir.D("PitSvFuel") ?? 0, 1),
+                ["laps_sampled"] = _fuelUsed.Count,
+            };
+            if (s.Fuel is { } f && TankL > 0) o["fuel_pct"] = (int)Math.Round(f / TankL * 100);
+            if (_fuelUsed.Count > 0)
+            {
+                var avg = _fuelUsed.Average();
+                var max = _fuelUsed.Max();
+                o["fuel_per_lap_avg_l"] = Math.Round(avg, 3);
+                o["fuel_per_lap_max_l"] = Math.Round(max, 3);
+                o["fuel_per_lap_last_l"] = Math.Round(_fuelUsed[^1], 3);
+            }
+            var (fpl, left) = (FuelPerLap(), LapsLeft());
+            if (s.SessionTimeLeft is { } tl and > 0 and < 100000) o["session_time_left_s"] = Math.Round(tl, 0);
+            if (left is { } lapsLeft) o["laps_left"] = lapsLeft;
+            if (fpl is { } perLap and > 0 && s.Fuel is { } fuel)
+            {
+                var fuelLaps = fuel / perLap;
+                o["laps_on_current_fuel"] = Math.Round(fuelLaps, 1);
+                if (left is { } ll and > 0)
+                {
+                    var exactNeed = Math.Max(0, perLap * ll - fuel);
+                    var safeNeed = Math.Max(0, perLap * (ll + 0.5) - fuel);
+                    var consNeed = Math.Max(0, perLap * (ll + 1.0) - fuel);
+                    o["fuel_to_add_exact_l"] = Math.Round(exactNeed, 1);
+                    o["fuel_to_add_safe_l"] = (int)Math.Ceiling(safeNeed);
+                    o["fuel_to_add_conservative_l"] = (int)Math.Ceiling(consNeed);
+                    o["can_finish_without_pit"] = fuel >= perLap * (ll + 0.2);
+                    if (exactNeed > 0 && exactNeed / (perLap * ll) <= 0.15)
+                        o["save_per_lap_to_skip_pit_l"] = Math.Round(exactNeed / ll, 3);
+                    if (TankL > 0 && exactNeed > 0)
+                    {
+                        o["stops_needed"] = (int)Math.Ceiling(safeNeed / TankL);
+                        var earliestPitIn = Math.Max(0, (int)Math.Floor(ll - TankL / perLap + 0.5));
+                        var latestPitIn = Math.Max(0, (int)Math.Floor(fuelLaps - 0.5));
+                        o["pit_window_laps_from_now"] = new JsonObject
+                        {
+                            ["earliest"] = earliestPitIn, ["latest"] = latestPitIn,
+                        };
+                    }
+                }
+            }
+            else o["note"] = "no clean full lap fuel sample yet";
+            return o;
+        }
+    }
+
+    /// <summary>Live car health, tyres, in-car controls (brake bias, TC, ABS, ARB, diff...), weather, flags.</summary>
+    public JsonObject CarStatus()
+    {
+        lock (Sync)
+        {
+            if (!Connected || Snap is not { } s) return new JsonObject { ["error"] = "sim not connected" };
+            var o = new JsonObject
+            {
+                ["in_car"] = s.OnTrack, ["speed_kmh"] = (int)Math.Round(s.Speed * 3.6),
+                ["gear"] = _ir.I("Gear") ?? 0, ["rpm"] = (int)Math.Round(_ir.D("RPM") ?? 0),
+                ["incidents"] = s.Incidents,
+            };
+            // Tyres: compound, carcass/surface temps (C), cold pressures (kPa), last-pit wear (%)
+            var tyres = new JsonObject();
+            var names = TyreCompoundNames();
+            if (_ir.I("PlayerTireCompound") is { } cur)
+                tyres["compound"] = names.GetValueOrDefault(cur, "compound " + cur);
+            var temps = new JsonObject();
+            var pressures = new JsonObject();
+            var wear = new JsonObject();
+            foreach (var w in new[] { "LF", "RF", "LR", "RR" })
+            {
+                var l = _ir.D(w + "tempCL") ?? _ir.D(w + "tempL");
+                var m = _ir.D(w + "tempCM") ?? _ir.D(w + "tempM");
+                var r = _ir.D(w + "tempCR") ?? _ir.D(w + "tempR");
+                if (l is not null && m is not null && r is not null && (l > 0 || m > 0 || r > 0))
+                    temps[w.ToLowerInvariant()] = new JsonArray((int)Math.Round(l.Value), (int)Math.Round(m.Value), (int)Math.Round(r.Value));
+                if (_ir.D(w + "coldPressure") is { } cp and > 0) pressures[w.ToLowerInvariant()] = Math.Round(cp, 1);
+                if (_ir.D(w + "wearL") is { } wl)
+                    wear[w.ToLowerInvariant()] = (int)Math.Round(Math.Min(wl, Math.Min(_ir.D(w + "wearM") ?? wl, _ir.D(w + "wearR") ?? wl)) * 100);
+            }
+            if (temps.Count > 0) tyres["temps_c_L_M_R"] = temps;
+            if (pressures.Count > 0) tyres["cold_pressures_kpa"] = pressures;
+            if (wear.Count > 0) tyres["tread_left_pct_last_pit"] = wear;
+            o["tyres"] = tyres;
+
+            // In-car driver controls (dcBrakeBias, dcTractionControl, dcABS, dcAntiRollFront, etc.)
+            var dc = new JsonObject();
+            foreach (var v in _ir.Vars)
+            {
+                if (!v.Name.StartsWith("dc", StringComparison.Ordinal) || v.Count != 1) continue;
+                var val = _ir.D(v.Name);
+                if (val is null || !double.IsFinite(val.Value)) continue;
+                var key = v.Name[2..];
+                dc[key] = Math.Round(val.Value, 2);
+            }
+            if (dc.Count > 0) o["in_car_controls"] = dc;
+
+            // Engine, damage & warnings
+            var health = new JsonObject();
+            if (_ir.D("WaterTemp") is { } wt and > 0) health["water_temp_c"] = Math.Round(wt, 1);
+            if (_ir.D("OilTemp") is { } ot and > 0) health["oil_temp_c"] = Math.Round(ot, 1);
+            if (_ir.D("OilPress") is { } op and > 0) health["oil_press_bar"] = Math.Round(op, 2);
+            var rep = _ir.D("PitRepairLeft") ?? 0;
+            var opt = _ir.D("PitOptRepairLeft") ?? 0;
+            if (rep > 0) health["mandatory_repair_s"] = Math.Round(rep, 1);
+            if (opt > 0) health["optional_repair_s"] = Math.Round(opt, 1);
+            health["fast_repair_available"] = _ir.I("FastRepairAvailable") ?? 0;
+            var ew = (uint)(_ir.D("EngineWarnings") ?? 0);
+            var warns = new List<string>();
+            if ((ew & 0x01) != 0) warns.Add("water_temp_high");
+            if ((ew & 0x02) != 0) warns.Add("fuel_pressure_low");
+            if ((ew & 0x04) != 0) warns.Add("oil_pressure_low");
+            if ((ew & 0x08) != 0) warns.Add("engine_stalled");
+            if ((ew & 0x10) != 0) warns.Add("pit_speed_limiter");
+            if ((ew & 0x20) != 0) warns.Add("rev_limiter");
+            if ((ew & 0x40) != 0) warns.Add("oil_temp_high");
+            if (warns.Count > 0) health["warnings"] = new JsonArray(warns.Select(x => (JsonNode?)x).ToArray());
+            o["health"] = health;
+
+            // Track & weather
+            var weather = new JsonObject();
+            if ((_ir.D("TrackTempCrew") ?? _ir.D("TrackTemp")) is { } tt) weather["track_temp_c"] = Math.Round(tt, 1);
+            if (_ir.D("AirTemp") is { } at) weather["air_temp_c"] = Math.Round(at, 1);
+            if (_ir.D("WindVel") is { } wv) weather["wind_kmh"] = Math.Round(wv * 3.6, 1);
+            if (_ir.D("WindDir") is { } wd) weather["wind_dir_deg"] = (int)Math.Round(wd * 180 / Math.PI);
+            if (_ir.D("Precipitation") is { } pr and > 0) weather["precipitation_pct"] = (int)Math.Round(pr * 100);
+            weather["track_wetness_1to7"] = s.Wetness;
+            if (_ir.Session("WeekendInfo")?.S("TrackSkies") is { } sky) weather["skies"] = sky;
+            o["weather"] = weather;
+
+            // Decoded session flags (official irsdk_Flags bitmask; 0x40000 is servicible/pit-open, not repair)
+            var flags = new List<string>();
+            if ((s.Flags & 0x0001) != 0) flags.Add("checkered");
+            if ((s.Flags & 0x0002) != 0) flags.Add("white");
+            if ((s.Flags & 0x0004) != 0) flags.Add("green");
+            if ((s.Flags & Ir.Yellow) != 0) flags.Add("yellow");
+            if ((s.Flags & 0x0010) != 0) flags.Add("red");
+            if ((s.Flags & 0x0020) != 0) flags.Add("blue");
+            if ((s.Flags & 0x0040) != 0) flags.Add("debris");
+            if ((s.Flags & 0x00010000) != 0) flags.Add("black");
+            if ((s.Flags & 0x00020000) != 0) flags.Add("disqualify");
+            if ((s.Flags & 0x00080000) != 0) flags.Add("furled_black");
+            if ((s.Flags & 0x00100000) != 0) flags.Add("meatball_repair");
+            if (flags.Count > 0) o["flags"] = new JsonArray(flags.Select(x => (JsonNode?)x).ToArray());
+
+            return o;
+        }
+    }
+
+    /// <summary>Compare any two laps corner-by-corner, or analyze pace drop/stint trend across the session.</summary>
+    public JsonObject CompareLaps(int? lapA, int? lapB, bool stintTrend)
+    {
+        lock (Sync)
+        {
+            if (History.Count == 0 && Laps.Count == 0) return new JsonObject { ["error"] = "no laps or corners recorded yet" };
+            var o = new JsonObject { ["ref_lap_s"] = RefTime };
+            if (stintTrend || (lapA is null && lapB is null && Laps.Count >= 4))
+            {
+                var clean = Laps.Where(l => l.Valid).ToList();
+                var src = clean.Count >= 4 ? clean : Laps;
+                if (src.Count >= 2)
+                {
+                    var half = Math.Max(1, src.Count / 2);
+                    var early = src.Take(half).ToList();
+                    var late = src.Skip(src.Count - half).ToList();
+                    o["stint_trend"] = new JsonObject
+                    {
+                        ["laps_compared"] = $"{early[0].Lap}-{early[^1].Lap} vs {late[0].Lap}-{late[^1].Lap}",
+                        ["early_avg_s"] = Math.Round(early.Average(l => l.Time), 3),
+                        ["late_avg_s"] = Math.Round(late.Average(l => l.Time), 3),
+                        ["delta_s"] = Math.Round(late.Average(l => l.Time) - early.Average(l => l.Time), 3),
+                        ["best_lap"] = Json.Node(src.OrderBy(l => l.Time).First()),
+                    };
+                    var earlySet = early.Select(l => l.Lap).ToHashSet();
+                    var lateSet = late.Select(l => l.Lap).ToHashSet();
+                    var byCorner = new List<(string Id, double Delta, double EarlyLoss, double LateLoss)>();
+                    foreach (var c in Corners)
+                    {
+                        var ec = History.Where(b => b.S("id") == c.Id && earlySet.Contains((int)(b.D("lap") ?? -99))).ToList();
+                        var lc = History.Where(b => b.S("id") == c.Id && lateSet.Contains((int)(b.D("lap") ?? -99))).ToList();
+                        if (ec.Count == 0 || lc.Count == 0) continue;
+                        var el = ec.Average(b => b.D("loss_s") ?? 0);
+                        var ll = lc.Average(b => b.D("loss_s") ?? 0);
+                        byCorner.Add((c.Label, Math.Round(ll - el, 2), Math.Round(el, 2), Math.Round(ll, 2)));
+                    }
+                    o["stint_corner_drift"] = new JsonArray(byCorner.OrderByDescending(x => Math.Abs(x.Delta)).Take(6)
+                        .Select(x => (JsonNode?)new JsonObject
+                        {
+                            ["corner"] = x.Id, ["delta_s"] = x.Delta, ["early_loss_s"] = x.EarlyLoss, ["late_loss_s"] = x.LateLoss,
+                        }).ToArray());
+                }
+            }
+            var lapsWithCorners = History.Select(b => (int)(b.D("lap") ?? 0)).Distinct().Order().ToList();
+            if (lapsWithCorners.Count == 0) return o;
+            var bLap = lapB ?? lapsWithCorners[^1];
+            var aLap = lapA ?? (lapsWithCorners.Count >= 2 ? lapsWithCorners[^2] : lapsWithCorners[^1]);
+            if (lapA is not null || lapB is not null || !stintTrend)
+            {
+                var mapA = History.Where(b => (int)(b.D("lap") ?? -99) == aLap).GroupBy(b => b.S("id") ?? "").ToDictionary(g => g.Key, g => g.Last());
+                var mapB = History.Where(b => (int)(b.D("lap") ?? -99) == bLap).GroupBy(b => b.S("id") ?? "").ToDictionary(g => g.Key, g => g.Last());
+                var infoA = Laps.LastOrDefault(l => l.Lap == aLap);
+                var infoB = Laps.LastOrDefault(l => l.Lap == bLap);
+                o["lap_a"] = aLap; o["lap_b"] = bLap;
+                if (infoA is not null) o["lap_a_s"] = infoA.Time;
+                if (infoB is not null) o["lap_b_s"] = infoB.Time;
+                if (infoA is not null && infoB is not null) o["lap_delta_b_minus_a_s"] = Math.Round(infoB.Time - infoA.Time, 3);
+                var diffs = new List<(double Abs, JsonObject Row)>();
+                foreach (var c in Corners)
+                {
+                    if (!mapA.TryGetValue(c.Id, out var ba) || !mapB.TryGetValue(c.Id, out var bb)) continue;
+                    var dt = Math.Round((bb.D("loss_s") ?? 0) - (ba.D("loss_s") ?? 0), 2);
+                    var row = new JsonObject
+                    {
+                        ["corner"] = c.Label, ["delta_s"] = dt,
+                        ["vmin_a"] = (ba["vmin_kmh"] as JsonObject).D("you"), ["vmin_b"] = (bb["vmin_kmh"] as JsonObject).D("you"),
+                        ["exit_a"] = (ba["exit_kmh"] as JsonObject).D("you"), ["exit_b"] = (bb["exit_kmh"] as JsonObject).D("you"),
+                    };
+                    if (Analysis.Progress(ba, bb) is { } prog) row["diff"] = prog;
+                    diffs.Add((Math.Abs(dt), row));
+                }
+                o["corners"] = new JsonArray(diffs.OrderByDescending(d => d.Abs).Select(d => (JsonNode?)d.Row).ToArray());
+            }
+            return o;
+        }
+    }
+
+    // ------------------------------------------------------------------ pit commands
+    public string Pit(string item, int value = 0, bool dryRun = true) =>
+        PitBatch(new JsonObject { ["item"] = item, ["value"] = value, ["confirmed"] = true }, dryRun);
+
+    /// <summary>
+    /// Execute one or many pit-service changes in a single batch with one 150 ms confirm wait (instead of 400 ms per tyre).
+    /// Supports both single-item (item + value) and multi-item fields (fuel_l, tires, pressures_kpa, compound, windshield, fast_repair, clear_all).
+    /// </summary>
+    public string PitBatch(JsonObject args, bool dryRun = true)
+    {
+        var cmds = new List<(string Name, int Mode, int Value)>();
+        var confirmed = args.B("confirmed");
+
+        string? Add(string item, int value = 0)
+        {
+            if (item == "tires")
+            {
+                foreach (var t in new[] { "lf", "rf", "lr", "rr" })
+                    if (Add(t, value) is { } err) return err;
+                return null;
+            }
+            if (!Ir.Pit.TryGetValue(item, out var mode)) return $"rejected: unknown item '{item}'";
+            if (item is "clear_all" or "fast_repair" && !confirmed)
+                return "needs confirmation: ask the driver, then call again with confirmed=true";
+            if (item == "fuel" && (value < 0 || value > Math.Max(TankL, 1) + 1))
+                return $"rejected: fuel must be 0..{TankL:0} l";
+            if (item is "lf" or "rf" or "lr" or "rr" && value != 0 && value is < 100 or > 250)
+                return "rejected: tyre pressure must be 100..250 kPa (0 keeps the current one)";
+            if (item == "compound" && value is < 0 or > 3)
+                return "rejected: compound index 0..3";
+            cmds.Add((item, mode, value));
+            return null;
+        }
+
+        // Legacy single-item form
+        if (args.S("item") is { Length: > 0 } singleItem)
+        {
+            if (Add(singleItem, (int)(args.D("value") ?? 0)) is { } err) return err;
+        }
+        // Multi-item batch form
+        if (args.B("clear_all")) { if (Add("clear_all") is { } err) return err; }
+        if (args.B("clear_fuel")) { if (Add("clear_fuel") is { } err) return err; }
+        if (args.D("fuel_l") is { } fl)
+        {
+            if (fl <= 0) { if (Add("clear_fuel") is { } err) return err; }
+            else if (Add("fuel", (int)Math.Round(fl)) is { } err) return err;
+        }
+        var defaultP = (int)(args.D("pressure_kpa") ?? 0);
+        var pObj = args["pressures_kpa"] as JsonObject;
+        int PressFor(string w) => (int)(pObj.D(w) ?? pObj.D(w.ToUpperInvariant()) ?? defaultP);
+        if (args["tires"] is JsonValue tv && tv.TryGetValue<string>(out var tSpec))
+        {
+            var spec = tSpec.ToLowerInvariant();
+            if (spec is "none" or "clear" or "clear_tires") { if (Add("clear_tires") is { } err) return err; }
+            else
+            {
+                var wheels = spec switch
+                {
+                    "all" or "4" or "four" => new[] { "lf", "rf", "lr", "rr" },
+                    "left" => new[] { "lf", "lr" },
+                    "right" => new[] { "rf", "rr" },
+                    "front" => new[] { "lf", "rf" },
+                    "rear" => new[] { "lr", "rr" },
+                    _ => spec.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries),
+                };
+                foreach (var w in wheels) if (Add(w, PressFor(w)) is { } err) return err;
+            }
+        }
+        else if (args["tires"] is JsonArray tArr)
+        {
+            foreach (var w in tArr.Select(x => (x?.ToString() ?? "").ToLowerInvariant()))
+                if (w != "" && Add(w, PressFor(w)) is { } err) return err;
+        }
+        else if (pObj is not null)
+        {
+            foreach (var w in new[] { "lf", "rf", "lr", "rr" })
+                if ((pObj.D(w) ?? pObj.D(w.ToUpperInvariant())) is { } pw)
+                    if (Add(w, (int)Math.Round(pw)) is { } err) return err;
+        }
+        if (args["compound"] is not null && args.D("compound") is { } cmp)
+            if (Add("compound", (int)cmp) is { } err) return err;
+        if (args["windshield"] is JsonValue wv && wv.TryGetValue<bool>(out var ws))
+            if (Add(ws ? "windshield" : "clear_windshield") is { } err) return err;
+        if (args["fast_repair"] is JsonValue frv && frv.TryGetValue<bool>(out var fr))
+            if (Add(fr ? "fast_repair" : "clear_fast_repair") is { } err) return err;
+
+        if (cmds.Count == 0) return "rejected: specify item or pit fields (fuel_l, tires, compound, windshield, fast_repair, clear_all)";
+
         lock (Sync)
         {
             if (Snap is not { OnTrack: true }) return "rejected: driver is not in the car";
-            if (item == "fuel" && (value < 0 || value > Math.Max(TankL, 1) + 1)) return $"rejected: fuel must be 0..{TankL:0} l";
-            if (item is "lf" or "rf" or "lr" or "rr" && value != 0 && value is < 100 or > 250)
-                return "rejected: tyre pressure must be 100..250 kPa (0 keeps the current one)";
-            if (item == "compound" && value is < 0 or > 3) return "rejected: compound index 0..3";
-            if (dryRun) return $"DRY RUN (not sent): would set {item}={value}";
-            _ir.PitCommand(mode, value);
+            if (dryRun)
+                return "DRY RUN (not sent): would set " + string.Join(", ", cmds.Select(c => $"{c.Name}={c.Value}"));
+            foreach (var (_, mode, val) in cmds) _ir.PitCommand(mode, val);
         }
-        Thread.Sleep(400);
+        Thread.Sleep(150);                                             // ~9 ticks at 60 Hz: one wait for the whole batch
         lock (Sync)
         {
             _ir.Freeze();
-            var fl = (int)(_ir.D("PitSvFlags") ?? 0);
-            var tyres = string.Join(" ", new[] { ("LF", 1), ("RF", 2), ("LR", 4), ("RR", 8) }.Where(t => (fl & t.Item2) != 0).Select(t => t.Item1));
-            return $"sent {item}={value} | now: fuel_to_add={_ir.D("PitSvFuel") ?? 0:0} l fuel={(fl & 0x10) != 0} " +
-                   $"tyres={(tyres == "" ? "none" : tyres)} windshield={(fl & 0x20) != 0} fast_repair={(fl & 0x40) != 0}";
+            return "sent " + string.Join(", ", cmds.Select(c => $"{c.Name}={c.Value}")) + " | now: " + Json.Str(ReadPitServiceObject());
         }
     }
 

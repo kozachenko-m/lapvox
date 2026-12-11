@@ -68,6 +68,7 @@ public sealed class AgentSession
         Channel.CreateUnbounded<(string, SpeechSink?, TaskCompletionSource<string>)>();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IAgentSession? _live;
+    private volatile bool _interrupted;
 
     public string Name => _options.Name;
     public bool Busy { get; private set; }
@@ -82,7 +83,11 @@ public sealed class AgentSession
         return done.Task;
     }
 
-    public Task Interrupt() => _live?.Interrupt() ?? Task.CompletedTask;
+    public Task Interrupt()
+    {
+        _interrupted = true;
+        return _live?.Interrupt() ?? Task.CompletedTask;
+    }
 
     public async Task Run(CancellationToken ct)
     {
@@ -100,6 +105,7 @@ public sealed class AgentSession
                 {
                     var (prompt, sink, done) = await _jobs.Reader.ReadAsync(ct);
                     pending = done;
+                    _interrupted = false;
                     Busy = true;
                     var (t0, first, text, context) = (Clock.Now, (double?)null, new System.Text.StringBuilder(), 0L);
                     await foreach (var ev in session.Turn(prompt, ct))
@@ -120,7 +126,11 @@ public sealed class AgentSession
                                 break;
                             case AgentEvent.TurnEnd end:
                                 context = end.ContextTokens;
-                                if (end.Failed) Log.Error($"{Name}: turn failed: {end.Detail}");
+                                if (end.Failed)
+                                {
+                                    if (_interrupted) Log.Info($"{Name}: turn interrupted");
+                                    else Log.Error($"{Name}: turn failed: {end.Detail}");
+                                }
                                 break;
                         }
                     }
