@@ -19,6 +19,5 @@
     <Content Include="..\config.json" Link="config.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\engineer\RADIO.md" Link="engineer\RADIO.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\models\silero_vad.onnx" Link="models\silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\engineer\WRITER.md" Link="engineer\WRITER.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

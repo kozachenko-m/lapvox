@@ -84,6 +84,7 @@ public sealed class CornerMetrics
     public double AbsS { get; set; }
     public int? ThrottleOnM { get; set; }
     public int? FullThrottleM { get; set; }
+    public int YawPeakDegS { get; set; }                 // peak rotation rate in the corner
 }
 
 /// <summary>
@@ -98,26 +99,40 @@ public static class Analysis
     public const int OnTrack = 3;
 
     /// <summary>60 Hz samples to a 1 m grid. Null when the samples do not cover a usable stretch.</summary>
-    public static GridLap? Resample(IReadOnlyList<double[]> raw, double lengthM)
+    public static GridLap? Resample(IReadOnlyList<double[]> raw, double lengthM) => ResampleCore(raw, 0, lengthM, lengthM, 60, 100);
+
+    /// <summary>Fast corner-only resample: only touches samples in [fromM, toM] instead of the whole lap.</summary>
+    public static GridLap? ResampleRange(IReadOnlyList<double[]> raw, double fromM, double toM, double lengthM) =>
+        ResampleCore(raw, Math.Max(0, fromM), Math.Min(lengthM, toM), lengthM, 15, 20);
+
+    private static GridLap? ResampleCore(IReadOnlyList<double[]> raw, double minDist, double maxDist, double lengthM, int minSamples, double minSpan)
     {
-        if (raw.Count < 60) return null;
-        var rows = new List<double[]>(raw.Count) { raw[0] };       // strictly increasing distance only
-        var max = raw[0][Dist];
-        for (var i = 1; i < raw.Count; i++)
+        if (raw.Count < minSamples) return null;
+        var rows = new List<double[]>(Math.Min(raw.Count, 1024));   // strictly increasing distance only
+        var max = double.NegativeInfinity;
+        var lo = minDist - 25;
+        var hi = maxDist + 25;
+        for (var i = 0; i < raw.Count; i++)
         {
-            if (raw[i][Dist] > max) rows.Add(raw[i]);
-            max = Math.Max(max, raw[i][Dist]);
+            var r = raw[i];
+            var dist = r[Dist];
+            if (dist < lo) continue;
+            if (dist > hi) break;
+            if (dist > max) { rows.Add(r); max = dist; }
         }
-        var d = rows.Select(r => r[Dist]).ToArray();
-        if (d.Length < 60 || d[^1] - d[0] < 100) return null;
-        var (first, last) = ((int)Math.Ceiling(d[0]), (int)Math.Floor(Math.Min(d[^1], lengthM)));
+        if (rows.Count < minSamples) return null;
+        var d = new double[rows.Count];
+        for (var i = 0; i < rows.Count; i++) d[i] = rows[i][Dist];
+        if (d[^1] - d[0] < minSpan) return null;
+        var (first, last) = ((int)Math.Ceiling(Math.Max(d[0], minDist)), (int)Math.Floor(Math.Min(Math.Min(d[^1], maxDist), lengthM)));
         if (last < first) return null;
         var x = new double[last - first + 1];
         for (var i = 0; i < x.Length; i++) x[i] = first + i;
         var g = new GridLap { X = x, X0 = first };
+        var col = new double[rows.Count];
         for (var c = 1; c < Cols.Length; c++)
         {
-            var col = rows.Select(r => r[c]).ToArray();
+            for (var i = 0; i < rows.Count; i++) col[i] = rows[i][c];
             g[Cols[c]] = Num.Interp(x, d, col);
         }
         var t0 = g.T[0];
@@ -125,10 +140,10 @@ public static class Analysis
         foreach (var name in new[] { "gear", "abs", "surf" })        // step channels: nearest, not interpolated
         {
             var c = Array.IndexOf(Cols, name);
-            var col = new double[x.Length];
+            var step = new double[x.Length];
             for (var i = 0; i < x.Length; i++)
-                col[i] = rows[Math.Clamp(Num.SearchSorted(d, x[i]), 0, d.Length - 1)][c];
-            g[name] = col;
+                step[i] = rows[Math.Clamp(Num.SearchSorted(d, x[i]), 0, d.Length - 1)][c];
+            g[name] = step;
         }
         return g;
     }
@@ -255,6 +270,9 @@ public static class Analysis
         };
         for (var i = a; i <= b; i++)
             if (g.Surf[i] != OnTrack) { m.OffTrack = true; break; }
+        var yaw = 0.0;
+        for (var i = s; i <= e; i++) yaw = Math.Max(yaw, Math.Abs(g.Yaw[i]));
+        m.YawPeakDegS = (int)Math.Round(yaw * 180 / Math.PI);
         double Dt(int i) => i == a ? 0 : g.T[i] - g.T[i - 1];
         if (blk is var (bs, be, peak))
         {
@@ -305,6 +323,7 @@ public static class Analysis
             ["vmin_kmh"] = Pair(me.VminKmh, r.VminKmh),
             ["gear"] = Pair(me.Gear, r.Gear),
             ["exit_kmh"] = Pair(me.ExitKmh, r.ExitKmh),
+            ["rotation_deg_s"] = Pair(me.YawPeakDegS, r.YawPeakDegS),
         };
         if (me.BrakeOnM is not null || r.BrakeOnM is not null)
         {
@@ -329,6 +348,75 @@ public static class Analysis
         if (me.AbsS > 0.3) blk["abs_s"] = Pair(me.AbsS, r.AbsS);
         if (me.OffTrack) blk["off_track"] = true;
         return blk;
+    }
+
+    /// <summary>
+    /// What changed between two passes of the same corner, in words that cannot be misread: this is how the
+    /// engineer tells whether the driver did what he was told. Null when nothing moved.
+    /// </summary>
+    public static JsonObject? Progress(JsonObject before, JsonObject now)
+    {
+        var o = new JsonObject();
+        if (before.D("loss_s") is { } l0 && now.D("loss_s") is { } l1 && Math.Abs(l1 - l0) >= 0.05)
+            o["time"] = FormattableString.Invariant($"{Math.Abs(l1 - l0):0.00} s {(l1 < l0 ? "FASTER" : "SLOWER")} than your previous pass");
+        static double? You(JsonObject b, string key) => (b[key] as JsonObject).D("you");
+        if (You(before, "brake_start_m_from_lap_start") is { } b0 && You(now, "brake_start_m_from_lap_start") is { } b1
+            && Math.Abs(b1 - b0) >= 5)
+            o["brake_point"] = $"you braked {Math.Abs(b1 - b0):0} m {(b1 > b0 ? "LATER" : "EARLIER")} than on your previous pass";
+        if (You(before, "brake_peak_pct") is { } p0 && You(now, "brake_peak_pct") is { } p1 && Math.Abs(p1 - p0) >= 10)
+            o["brake_pressure"] = $"peak brake {p1:0} % now, {p0:0} % on your previous pass";
+        if (You(before, "trail_brake_m") is { } t0 && You(now, "trail_brake_m") is { } t1 && Math.Abs(t1 - t0) >= 10)
+            o["trail_braking"] = $"{t1:0} m of trail braking now, {t0:0} m on your previous pass";
+        if (You(before, "vmin_kmh") is { } v0 && You(now, "vmin_kmh") is { } v1 && Math.Abs(v1 - v0) >= 2)
+            o["min_speed"] = $"{Math.Abs(v1 - v0):0} km/h {(v1 > v0 ? "MORE" : "LESS")} minimum speed than on your previous pass";
+        if (You(before, "exit_kmh") is { } e0 && You(now, "exit_kmh") is { } e1 && Math.Abs(e1 - e0) >= 2)
+            o["exit_speed"] = $"{Math.Abs(e1 - e0):0} km/h {(e1 > e0 ? "MORE" : "LESS")} exit speed than on your previous pass";
+        if (before.S("throttle") != now.S("throttle"))
+            o["throttle"] = $"now: {now.S("throttle") ?? "same as ref"}; previous pass: {before.S("throttle") ?? "same as ref"}";
+        if (before.B("off_track") && !now.B("off_track")) o["track_limits"] = "stayed on track this time; went off on the previous pass";
+        return o.Count > 0 ? o : null;
+    }
+
+    /// <summary>
+    /// One corner pass as one short raw line for the engineer's chat: what differs from the reference, signs
+    /// spelled out, and at the end the pointer to the full samples of this pass. It is sent after every corner,
+    /// so it stays small: values that match the reference are left out. The engineer decides what to say.
+    /// </summary>
+    public static string Line(JsonObject b)
+    {
+        static string Sign(double v, string format = "0.00") => (v >= 0 ? "+" : "") + v.ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+        static (double You, double Ref)? Two(JsonObject b, string key) =>
+            b[key] is JsonObject p && p.D("you") is { } you && p.D("ref") is { } r ? (you, r) : null;
+        static string Short(string s) => s.Replace("you ", "").Replace(" than ref", "").Replace(" than on your previous pass", "")
+            .Replace(" than your previous pass", "").Replace(" on your previous pass", " before");
+        var parts = new List<string> { $"{b.S("id")} L{b["lap"]}" };
+        var time = Sign(b.D("loss_s") ?? 0) + "s";
+        if (b["loss_by_phase_s"] is JsonObject ph && Math.Abs(b.D("loss_s") ?? 0) >= 0.05)
+            time += $" (in {Sign(ph.D("entry") ?? 0)}, mid {Sign(ph.D("mid") ?? 0)}, out {Sign(ph.D("exit") ?? 0)})";
+        parts.Add(time);
+        if (b["vs_your_previous_pass"] is JsonObject prev)
+        {
+            var changes = prev.Where(kv => kv.Key != "throttle").Select(kv => Short(kv.Value!.ToString())).ToList();
+            if (prev.S("throttle") is { } tp)
+                changes.Add("throttle " + Short(tp).Replace("got on throttle ", "").Replace("now: ", "").Replace("; previous pass:", " vs"));
+            if (changes.Count > 0) parts.Add("vs prev pass: " + string.Join("; ", changes));
+        }
+        var brake = new List<string>();
+        if (b.S("brake_point") is { } bp && bp != "same as ref") brake.Add(Short(bp).Replace("braked ", ""));
+        if (Two(b, "brake_peak_pct") is { } pk && Math.Abs(pk.You - pk.Ref) >= 5) brake.Add($"peak {pk.You:0}% (ref {pk.Ref:0})");
+        if (Two(b, "trail_brake_m") is { } tr && Math.Abs(tr.You - tr.Ref) >= 10) brake.Add($"trail {tr.You:0} m (ref {tr.Ref:0})");
+        if (brake.Count > 0) parts.Add("brake " + string.Join(", ", brake));
+        if (Two(b, "vmin_kmh") is { } vm) parts.Add(vm.You == vm.Ref ? $"vmin {vm.You:0}" : $"vmin {vm.You:0} (ref {vm.Ref:0})");
+        if (Two(b, "exit_kmh") is { } ex && Math.Abs(ex.You - ex.Ref) >= 2) parts.Add($"exit {ex.You:0} (ref {ex.Ref:0})");
+        if (Two(b, "gear") is { } gr && gr.You != gr.Ref) parts.Add($"gear {gr.You:0} (ref {gr.Ref:0})");
+        if (b.S("throttle") is { } thr) parts.Add(Short(thr).Replace("got on throttle", "throttle"));
+        if (Two(b, "rotation_deg_s") is { } rot) parts.Add(Math.Abs(rot.You - rot.Ref) < 3 ? $"rot {rot.You:0} deg/s" : $"rot {rot.You:0} deg/s (ref {rot.Ref:0})");
+        if (b.D("max_slip_deg") is { } slip && Math.Abs(slip) >= 3) parts.Add($"slip {Math.Abs(slip).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} deg");
+        if (Two(b, "coast_s") is { } co) parts.Add($"coast {co.You}s (ref {co.Ref})".Replace(',', '.'));
+        if (Two(b, "abs_s") is { } ab) parts.Add($"ABS {ab.You}s".Replace(',', '.'));
+        if (b.B("off_track")) parts.Add("OFF TRACK");
+        parts.Add($"slice {b.S("id")}@{b["lap"]}");
+        return string.Join(" | ", parts);
     }
 
     /// <summary>What can honestly be said about a corner from the reference lap alone (guide mode).</summary>

@@ -10,7 +10,7 @@ namespace RaceEngineer.Engine;
 public static class Paths
 {
     public static string Root => AppContext.BaseDirectory;
-    public static string Prompts => Path.Combine(Root, "engineer");                 // RADIO.md, WRITER.md
+    public static string Prompts => Path.Combine(Root, "engineer");                 // RADIO.md
     public static string Documents => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
     public static string Data { get; } = FindData();
 
@@ -71,7 +71,9 @@ public static class Json
     {
         if (n is not JsonValue v) return null;
         if (v.TryGetValue<double>(out var d)) return d;
+        if (v.TryGetValue<int>(out var i)) return i;
         if (v.TryGetValue<long>(out var l)) return l;
+        if (v.TryGetValue<float>(out var f)) return f;
         if (v.TryGetValue<bool>(out var b)) return b ? 1 : 0;
         return v.TryGetValue<string>(out var s) && double.TryParse(s, System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var p) ? p : null;

@@ -347,8 +347,8 @@ public sealed partial class MainWindow : Window
     // ---- radio log
 
     private static readonly Regex LogLine = new(@"^(\d\d:\d\d:\d\d) (\w) (.*)$");
-    // "say" is every sentence the engineer speaks (answers and cues); "DRIVER" is what it heard from you.
-    private static readonly Regex Speech = new(@"^(say) \+[\d.]+s: (.*)$|^(DRIVER)\[\w+\]: (.*)$");
+    // "say" and "cue play" are sentences the engineer actually spoke; "DRIVER" is what it heard from you.
+    private static readonly Regex Speech = new(@"^(say \+[\d.]+s|cue play \S+): (.*)$|^(DRIVER)\[\w+\]: (.*)$");
 
     private void OnDetails(object sender, RoutedEventArgs e)
     {
