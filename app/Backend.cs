@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RaceEngineer.Engine;
 using RaceEngineer.Engine.Agents;
+using RaceEngineer.Engine.Laps;
 using RaceEngineer.Engine.Voice;
 
 namespace RaceEngineer;
@@ -28,6 +29,7 @@ public class Backend
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     public const string KeysUrl = "https://elevenlabs.io/app/settings/api-keys";
+    public const string Garage61Url = Garage61.TokensUrl;
     private const string InstallCommand = "irm https://claude.ai/install.ps1 | iex";   // Anthropic's installer
 
     /// <summary>A Claude child must use its own login, not a session this app may have been started from.</summary>
@@ -164,26 +166,41 @@ public class Backend
         return lines;
     }
 
-    // ---- ElevenLabs key
+    // ---- ElevenLabs & optional Garage 61 keys
 
-    public string ReadKey()
+    private string ReadEnvKey(string name)
     {
+        var prefix = name + "=";
         try
         {
             foreach (var l in File.ReadAllLines(_envFile))
-                if (l.StartsWith("ELEVENLABS_API_KEY=")) return l["ELEVENLABS_API_KEY=".Length..].Trim();
+                if (l.StartsWith(prefix, StringComparison.Ordinal)) return l[prefix.Length..].Trim();
         }
         catch { }
-        return Environment.GetEnvironmentVariable("ELEVENLABS_API_KEY") ?? "";
+        return Environment.GetEnvironmentVariable(name) ?? "";
     }
 
-    public void WriteKey(string key)
+    private void WriteEnvKey(string name, string key)
     {
+        var prefix = name + "=";
         var lines = File.Exists(_envFile)
-            ? File.ReadAllLines(_envFile).Where(l => !l.StartsWith("ELEVENLABS_API_KEY=")).ToList()
+            ? File.ReadAllLines(_envFile).Where(l => !l.StartsWith(prefix, StringComparison.Ordinal)).ToList()
             : new List<string>();
-        lines.Add("ELEVENLABS_API_KEY=" + key);
+        if (!string.IsNullOrWhiteSpace(key)) lines.Add(prefix + key.Trim());
         File.WriteAllLines(_envFile, lines, new UTF8Encoding(false));
+    }
+
+    public string ReadKey() => ReadEnvKey("ELEVENLABS_API_KEY");
+    public void WriteKey(string key) => WriteEnvKey("ELEVENLABS_API_KEY", key);
+
+    public string ReadGarage61Key() => ReadEnvKey("GARAGE61_API_KEY");
+    public void WriteGarage61Key(string key) => WriteEnvKey("GARAGE61_API_KEY", key);
+
+    public static async Task<KeyCheck> CheckGarage61KeyAsync(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return new KeyCheck(true, "Optional");
+        var res = await Garage61.CheckTokenAsync(key);
+        return new KeyCheck(res.Ok, res.Note);
     }
 
     public static string Mask(string key) => key.Length > 4 ? "••••••••" + key[^4..] : "";

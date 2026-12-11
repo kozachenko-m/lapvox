@@ -21,6 +21,8 @@ public sealed partial class MainWindow : Window
     private readonly List<string> _log = new();
     private Probe? _probe;
     private KeyCheck? _key;
+    private KeyCheck? _g61;
+    private bool _g61Checking;
     private string _waiting = "";       // "install" / "login": we opened a console and wait for Claude to appear
     private bool _loading;              // filling controls from the config: not a user change
     private bool _busy, _probing;
@@ -60,7 +62,7 @@ public sealed partial class MainWindow : Window
     {
         Render();
         _timer.Start();
-        await Task.WhenAll(CheckClaude(), CheckKey());
+        await Task.WhenAll(CheckClaude(), CheckKey(), CheckGarage61());
     }
 
     // ---- the two checks
@@ -81,6 +83,22 @@ public sealed partial class MainWindow : Window
     private async Task CheckKey()
     {
         _key = await Backend.CheckKeyAsync(_b.ReadKey());
+        Render();
+    }
+
+    private async Task CheckGarage61()
+    {
+        var token = _b.ReadGarage61Key();
+        if (token == "")
+        {
+            _g61 = null;
+            Render();
+            return;
+        }
+        _g61Checking = true;
+        Render();
+        _g61 = await Backend.CheckGarage61KeyAsync(token);
+        _g61Checking = false;
         Render();
     }
 
@@ -134,6 +152,39 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnGetKey(Hyperlink sender, HyperlinkClickEventArgs e) => Backend.Open(Backend.KeysUrl);
+
+    private async void OnG61Save(object sender, RoutedEventArgs e)
+    {
+        var token = G61Box.Password.Trim();
+        if (token == "") return;
+        G61Save.IsEnabled = false;
+        _g61Checking = true;
+        Render();
+        _g61 = await Backend.CheckGarage61KeyAsync(token);
+        _g61Checking = false;
+        if (_g61.Ok)
+        {
+            _b.WriteGarage61Key(token);
+            G61Box.Password = "";
+        }
+        G61Save.IsEnabled = true;
+        Render();
+    }
+
+    private void OnG61Clear(object sender, RoutedEventArgs e)
+    {
+        _b.WriteGarage61Key("");
+        G61Box.Password = "";
+        _g61 = null;
+        Render();
+    }
+
+    private void OnG61BoxKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter) OnG61Save(sender, e);
+    }
+
+    private void OnGetG61(Hyperlink sender, HyperlinkClickEventArgs e) => Backend.Open(Backend.Garage61Url);
 
     // ---- start / stop
 
@@ -231,6 +282,42 @@ public sealed partial class MainWindow : Window
             KeyDesc.Text = keyOk && mask != "" ? $"{_key.Note} · {mask}" : _key.Note;
             KeyPillText.Text = keyOk ? "ElevenLabs ready" : "Add ElevenLabs key";
             Mark(KeyMark, KeyBusy, keyOk);
+        }
+
+        // Optional Garage 61 token: stays completely neutral/quiet when unset and never blocks start
+        var g61Mask = Backend.Mask(_b.ReadGarage61Key());
+        var g61Has = g61Mask != "";
+        G61Clear.Visibility = g61Has ? Visibility.Visible : Visibility.Collapsed;
+        if (_g61Checking)
+        {
+            G61Desc.Text = "Checking…";
+            G61PillText.Text = "Garage 61";
+            G61PillText.Foreground = Brush("TextFillColorSecondaryBrush");
+            Mark(G61Mark, G61Busy, null);
+        }
+        else if (g61Has && _g61 is { Ok: true })
+        {
+            G61Desc.Text = $"{_g61.Note} · {g61Mask}";
+            G61PillText.Text = "Garage 61";
+            G61PillText.Foreground = Brush("TextFillColorPrimaryBrush");
+            Mark(G61Mark, G61Busy, true);
+        }
+        else if (_g61 is { Ok: false })
+        {
+            G61Desc.Text = _g61.Note;
+            G61PillText.Text = "Garage 61";
+            G61PillText.Foreground = Brush("TextFillColorSecondaryBrush");
+            Mark(G61Mark, G61Busy, false);
+        }
+        else
+        {
+            G61Desc.Text = "Optional — online reference laps";
+            G61PillText.Text = "Garage 61";
+            G61PillText.Foreground = Brush("TextFillColorSecondaryBrush");
+            G61Busy.Visibility = Visibility.Collapsed;
+            G61Mark.Visibility = Visibility.Visible;
+            G61Mark.Glyph = "\uE774";
+            G61Mark.Foreground = Brush("TextFillColorTertiaryBrush");
         }
 
         // Show setup drawer only when something needs attention or user clicked a status pill

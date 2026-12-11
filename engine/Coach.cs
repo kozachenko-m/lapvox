@@ -114,7 +114,7 @@ public sealed class Coach
     private string? _cornersSent, _notesSent;
     private int _playedLap, _fuelWarnLap = -99, _driverTurns, _turnNo;
     private double _lastProactive, _proactivePlayingUntil;
-    private bool _wake, _eventTurn, _eventInModel, _abandon;
+    private bool _wake, _eventTurn, _eventInModel, _abandon, _rollingOver;
 
     public Telemetry Tel { get; }
     public IReadOnlyList<Tool> Tools { get; }
@@ -128,6 +128,7 @@ public sealed class Coach
         tel.OnCorner = b => loop.Post(() => CornerEvent(b));
         tel.OnLap = lap => loop.Post(() => LapEvent(lap));
         tel.OnIncident = rep => loop.Post(() => IncidentEvent(rep));
+        tel.OnAlert = (line, wake) => loop.Post(() => Event(line, wake));
         tel.OnSession = () => loop.Post(SessionEvent);
         tel.OnFinish = () => loop.Post(FinishEvent);
         Tools = BuildTools();
@@ -284,6 +285,33 @@ public sealed class Coach
                                "(stint_trend=true compares early laps vs late laps and shows which corners drifted most).",
             Schema("""{"lap_a":{"type":"integer"},"lap_b":{"type":"integer"},"stint_trend":{"type":"boolean"}}"""),
             args => Json.Str(Tel.CompareLaps((int?)args.D("lap_a"), (int?)args.D("lap_b"), args.B("stint_trend")))),
+
+        Direct("consistency", "Theoretical optimal lap (sum of his best clean corners), potential time gain vs his best lap & ref, " +
+                              "lap-time consistency, and per-corner braking-point & min-speed variability sorted by biggest inconsistency.", Schema("{}"),
+            _ => Json.Str(Tel.ConsistencyReport())),
+
+        Direct("setup_summary", "Instant compact readable summary of the car's current CarSetup (tyre pressures, camber, ARBs, springs, " +
+                                "aero, brake bias, diff, fuel) in ONE call instead of digging through session_info paths.", Schema("{}"),
+            _ => Tel.SetupSummary()),
+
+        new Tool("reference_lap", "Find, inspect, or switch the active reference lap used for all corner coaching & telemetry comparisons. " +
+                                  "100% official sources: his own PB, local .ibt/.csv files (in engineer/references/ and Documents/iRacing/telemetry/), " +
+                                  "and (when configured) Garage 61 API laps. " +
+                                  "action: 'list' (show active ref, own PB, live rival lap, local files, and optional Garage 61 laps), " +
+                                  "'use_own' (switch back to his own best clean lap), " +
+                                  "'use_ibt' (switch to a local .ibt or .csv by file/driver name, or fastest local if file omitted), " +
+                                  "'use_garage61' (download & activate a Garage 61 lap by lap_id, or fastest downloadable if omitted), " +
+                                  "'auto' (automatically pick whichever clean lap is faster across own PB, local files, and Garage 61).",
+            Schema("""{"action":{"type":"string","enum":["list","use_own","use_ibt","use_garage61","auto"]},"file":{"type":"string"},"lap_id":{"type":"string"}}""", "action"),
+            async args =>
+            {
+                var action = args.S("action") ?? "list";
+                var file = args.S("file");
+                var lapId = args.S("lap_id");
+                var (res, mapChanged) = await Tel.ReferenceLapAsync(action, file, lapId);
+                if (mapChanged) _loop.Post(() => _cornersSent = null);
+                return Json.Str(res);
+            }),
 
         Direct("rivals", "Opponents in the driver's class right now: position, driver, iRating, best and last lap, pace delta vs you " +
                          "(negative = rival is faster), gap to you (negative = ahead), who is in the pits; plus the fastest rival lap " +
@@ -670,8 +698,9 @@ public sealed class Coach
     private void LapEvent(LapInfo lap)
     {
         _playedLap = 0;
+        var (racecraft, notable) = Tel.LapRacecraftSummary();
         Event(FormattableString.Invariant($"LAP {lap.Lap}: {lap.Time:0.000} s, {(lap.Valid ? "clean" : "not clean (off track or pits)")}") +
-              (lap.NewRef ? ", NEW REFERENCE LAP" : ""), false);
+              (lap.NewRef ? ", NEW REFERENCE LAP" : "") + (racecraft != "" ? " | " + racecraft : ""), notable);
         if (lap.NewRef && _rules.Mode == "guide") QueueGuide();
         var (perLap, left, fuel) = (Tel.FuelPerLap(), Tel.LapsLeft(), Tel.Snap?.Fuel);
         if (perLap is { } fpl and not 0 && left is { } laps and not 0 && fuel is { } f && f / fpl < laps
@@ -852,7 +881,9 @@ public sealed class Coach
         {
             await Task.Delay(50, ct);
             WatchRules();
-            if (_wake && !_eventTurn && _driverTurns == 0 && !Radio.Busy)
+            if (Radio.ContextTokens > 140_000 && !_rollingOver && !_eventTurn && _driverTurns == 0 && !Radio.Busy)
+                _ = RolloverSession();
+            if (_wake && !_rollingOver && !_eventTurn && _driverTurns == 0 && !Radio.Busy)
             {
                 if (ProactiveOn) _ = EventTurn();
                 else _wake = false;                                   // quiet: the lines wait for his next phrase
@@ -900,6 +931,31 @@ public sealed class Coach
         Stats["cues"]++;
         if (!clip.Persistent) Event(clip.Anywhere ? $"PLAYED to him: {clip.Text}" : $"PLAYED before {clip.Id}: {clip.Text}", false);
         if (!clip.Persistent) _clips.Remove(clip.Id);
+    }
+
+    private async Task RolloverSession()
+    {
+        _rollingOver = true;
+        try
+        {
+            Log.Info($"context rollover at {Radio.ContextTokens} tok: refreshing radio session for low latency");
+            await Radio.Reset();
+            _cornersSent = null;
+            _notesSent = null;
+            var state = Tel.State();
+            state["rules"] = _rules.NonDefault();
+            string recentLaps;
+            lock (Tel.Sync)
+                recentLaps = Tel.Laps.Count > 0
+                    ? string.Join(", ", Tel.Laps.TakeLast(5).Select(l => FormattableString.Invariant($"L{l.Lap}:{l.Time:0.000}{(l.Valid ? "" : "*")}")))
+                    : "none";
+            await Radio.Ask(
+                $"SYSTEM: seamless endurance context rollover (the driver is still driving - reply <silent/> only). " +
+                $"Recent laps: {recentLaps}.\nSTATE: {Json.Str(state)}{CornersBlock()}{Notebook(true)}");
+            Log.Info("context rollover complete");
+        }
+        catch (Exception e) { Log.Error("context rollover failed: " + e.Message); }
+        finally { _rollingOver = false; }
     }
 
     public async Task WarmUp()

@@ -88,6 +88,21 @@
                                                Style="{StaticResource CaptionTextBlockStyle}" />
                                 </StackPanel>
                             </Button>
+
+                            <Button x:Name="G61Pill" Click="OnToggleSetup"
+                                    CornerRadius="14" Padding="10,4" MinHeight="0" BorderThickness="1"
+                                    ToolTipService.ToolTip="Optional: connect Garage 61 for online reference laps">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Grid Width="14" Height="14">
+                                        <ProgressRing x:Name="G61Busy" Width="12" Height="12" IsActive="False" Visibility="Collapsed" />
+                                        <FontIcon x:Name="G61Mark" Glyph="&#xE774;" FontSize="12"
+                                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    </Grid>
+                                    <TextBlock x:Name="G61PillText" Text="Garage 61"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
 
@@ -115,7 +130,12 @@
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="18,12">
-                <Grid ColumnSpacing="20">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" ColumnSpacing="20">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -189,6 +209,45 @@
                         <FontIcon Glyph="&#xE711;" FontSize="12" />
                     </Button>
                 </Grid>
+
+                <!-- Optional Garage 61 token row (quiet when unset, never blocks start) -->
+                <Grid Grid.Row="1" Margin="0,10,0,0" Padding="0,10,0,0" ColumnSpacing="12"
+                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE774;" FontSize="16" VerticalAlignment="Center"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center" MinWidth="210">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Garage 61" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="(optional)" Style="{StaticResource CaptionTextBlockStyle}"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+                        <TextBlock x:Name="G61Desc" Text="Optional — online reference laps"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                        <PasswordBox x:Name="G61Box" PlaceholderText="Paste personal access token (driving_data)"
+                                     KeyDown="OnG61BoxKeyDown" />
+                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}">
+                            <Run Text="Stays on this PC. " />
+                            <Hyperlink Click="OnGetG61">Create a token at garage61.net</Hyperlink>
+                        </TextBlock>
+                    </StackPanel>
+                    <Button x:Name="G61Save" Grid.Column="3" Content="Save" VerticalAlignment="Top"
+                            Click="OnG61Save" />
+                    <Button x:Name="G61Clear" Grid.Column="4" Content="Remove" VerticalAlignment="Top"
+                            Visibility="Collapsed" Click="OnG61Clear" />
+                </Grid>
+            </Grid>
             </Border>
 
             <!-- main 2-column workspace: left controls (zero scroll), right full-height live radio + text command -->

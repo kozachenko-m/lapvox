@@ -25,6 +25,7 @@ public static class Paths
     }
     public static string Engineer => Path.Combine(Data, "engineer");               // cwd of the agent sessions
     public static string Tracks => Path.Combine(Engineer, "tracks");               // corner maps, reference and rival laps
+    public static string References => Path.Combine(Engineer, "references");       // drop pro / teammate .ibt laps here
     public static string Logs => Path.Combine(Data, "logs");
     public static string Rules => Path.Combine(Engineer, "rules.json");
     public static string Prefs => Path.Combine(Engineer, "prefs.md");
@@ -35,7 +36,7 @@ public static class Paths
 
     static Paths()
     {
-        foreach (var d in new[] { Engineer, Tracks, Logs }) Directory.CreateDirectory(d);
+        foreach (var d in new[] { Engineer, Tracks, References, Logs }) Directory.CreateDirectory(d);
         if (!File.Exists(Prefs))
             File.WriteAllText(Prefs, "# Driver preferences\n\nThe engineer appends one line here whenever the driver asks for " +
                                      "something by voice that has no setting. Edit by hand freely.\n\n", new UTF8Encoding(false));
@@ -103,16 +104,21 @@ public sealed class Settings
         return new Settings(cfg, ReadKey());
     }
 
-    public static string ReadKey()
+    public static string ReadKey() => ReadEnv("ELEVENLABS_API_KEY");
+    public static string ReadGarage61Key() => ReadEnv("GARAGE61_API_KEY");
+
+    public static string ReadEnv(string name)
     {
-        var env = Environment.GetEnvironmentVariable("ELEVENLABS_API_KEY");
+        var env = Environment.GetEnvironmentVariable(name);
         if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
+        var prefix = name + "=";
         foreach (var f in new[] { Paths.EnvFile, Path.Combine(Paths.Root, ".env") })
         {
             try
             {
                 foreach (var l in File.ReadAllLines(f))
-                    if (l.TrimStart().StartsWith("ELEVENLABS_API_KEY=")) return l[(l.IndexOf('=') + 1)..].Trim();
+                    if (l.TrimStart().StartsWith(prefix, StringComparison.Ordinal))
+                        return l[(l.IndexOf('=') + 1)..].Trim();
             }
             catch { }
         }
