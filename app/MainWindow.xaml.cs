@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     private string _waiting = "";       // "install" / "login": we opened a console and wait for Claude to appear
     private bool _loading;              // filling controls from the config: not a user change
     private bool _busy, _probing;
+    private bool _setupPinned;          // user explicitly opened the setup drawer via a status pill
     private long _logOffset = -1;
     private int _tick;
 
@@ -34,8 +35,10 @@ public sealed partial class MainWindow : Window
 
     private static readonly string[] Phrases =
     {
-        "Where am I losing time?", "Quiet in turn one", "Focus on turn seven", "Shorter",
-        "Quiet for ten minutes", "First time here, talk me round", "Forty litres and four tyres", "What was that?",
+        "How was the corner before last?", "Driving for safety rating today",
+        "Tyre temps and brake bias?", "Forty litres, four tyres, windshield",
+        "First time here, talk me round", "Focus on turn seven / quiet in turn one",
+        "Quiet for ten minutes", "What happened there?",
     };
 
     [DllImport("user32.dll")]
@@ -50,12 +53,18 @@ public sealed partial class MainWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Controllers.Window = hwnd;          // DirectInput reads wheel buttons through this window
         var scale = GetDpiForWindow(hwnd) / 96.0;
-        AppWindow.Resize(new SizeInt32((int)(1180 * scale), (int)(800 * scale)));
+        AppWindow.Resize(new SizeInt32((int)(1160 * scale), (int)(760 * scale)));
 
         for (var i = 0; i < Phrases.Length; i++)
         {
             if (i % 2 == 0) PhraseGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var t = new TextBlock { Text = "“" + Phrases[i] + "”", TextWrapping = TextWrapping.Wrap, Foreground = Brush("TextFillColorSecondaryBrush") };
+            var t = new TextBlock
+            {
+                Text = "“" + Phrases[i] + "”",
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = Brush("TextFillColorSecondaryBrush"),
+            };
             Grid.SetRow(t, i / 2);
             Grid.SetColumn(t, i % 2);
             PhraseGrid.Children.Add(t);
@@ -92,7 +101,18 @@ public sealed partial class MainWindow : Window
     private async Task CheckKey()
     {
         _key = await Backend.CheckKeyAsync(_b.ReadKey());
-        if (!_key.Ok) KeyCard.IsExpanded = true;
+        Render();
+    }
+
+    private void OnToggleSetup(object sender, RoutedEventArgs e)
+    {
+        _setupPinned = SetupPanel.Visibility != Visibility.Visible;
+        Render();
+    }
+
+    private void OnCloseSetup(object sender, RoutedEventArgs e)
+    {
+        _setupPinned = false;
         Render();
     }
 
@@ -122,7 +142,7 @@ public sealed partial class MainWindow : Window
         {
             _b.WriteKey(key);
             KeyBox.Password = "";
-            KeyCard.IsExpanded = false;
+            _setupPinned = false;
         }
         KeySave.IsEnabled = true;
         Render();
@@ -181,32 +201,37 @@ public sealed partial class MainWindow : Window
         ClaudeAction.Visibility = Visibility.Collapsed;
         if (c is null)
         {
-            ClaudeCard.Description = "Checking…";
+            ClaudeDesc.Text = "Checking…";
+            ClaudePillText.Text = "Claude Code";
         }
         else if (claudeOk)
         {
-            ClaudeCard.Description = $"Installed, version {c.Version}. Signed in.";
+            ClaudeDesc.Text = $"Installed, version {c.Version}. Signed in.";
+            ClaudePillText.Text = $"Claude {c.Version}";
             Mark(ClaudeMark, ClaudeBusy, true);
         }
         else if (!c.Found)
         {
-            ClaudeCard.Description = _waiting == "install"
+            ClaudeDesc.Text = _waiting == "install"
                 ? "Installing… Follow the console window that opened."
                 : "Not installed on this PC. LapVox can install it for you.";
+            ClaudePillText.Text = _waiting == "install" ? "Installing Claude…" : "Install Claude";
             Mark(ClaudeMark, ClaudeBusy, _waiting == "install" ? null : false);
             (ClaudeAction.Content, ClaudeAction.IsEnabled, ClaudeAction.Visibility) =
                 ("Install", _waiting != "install", Visibility.Visible);
         }
         else if (c.Error != "")
         {
-            ClaudeCard.Description = "Found, but it does not start: " + c.Error;
+            ClaudeDesc.Text = "Found, but it does not start: " + c.Error;
+            ClaudePillText.Text = "Claude error";
             Mark(ClaudeMark, ClaudeBusy, false);
         }
         else
         {
-            ClaudeCard.Description = _waiting == "login"
+            ClaudeDesc.Text = _waiting == "login"
                 ? "Finish signing in in your browser…"
                 : $"Installed, version {c.Version}. Not signed in yet.";
+            ClaudePillText.Text = _waiting == "login" ? "Signing in…" : "Sign in to Claude";
             Mark(ClaudeMark, ClaudeBusy, _waiting == "login" ? null : false);
             (ClaudeAction.Content, ClaudeAction.IsEnabled, ClaudeAction.Visibility) =
                 ("Sign in", _waiting != "login", Visibility.Visible);
@@ -216,19 +241,27 @@ public sealed partial class MainWindow : Window
         var keyOk = _key is { Ok: true };
         if (_key is null)
         {
-            KeyCard.Description = "Checking…";
+            KeyDesc.Text = "Checking…";
+            KeyPillText.Text = "ElevenLabs";
             Mark(KeyMark, KeyBusy, null);
         }
         else
         {
             var mask = Backend.Mask(_b.ReadKey());
-            KeyCard.Description = keyOk && mask != "" ? $"{_key.Note} · {mask}" : _key.Note;
+            KeyDesc.Text = keyOk && mask != "" ? $"{_key.Note} · {mask}" : _key.Note;
+            KeyPillText.Text = keyOk ? "ElevenLabs ready" : "Add ElevenLabs key";
             Mark(KeyMark, KeyBusy, keyOk);
         }
 
+        // Show setup drawer only when something needs attention or user clicked a status pill
+        var checksLoaded = c is not null && _key is not null;
+        var needsSetup = (c is not null && !claudeOk) || (_key is not null && !keyOk) || _waiting != "";
+        SetupPanel.Visibility = needsSetup || _setupPinned ? Visibility.Visible : Visibility.Collapsed;
+        SetupClose.Visibility = checksLoaded && !needsSetup ? Visibility.Visible : Visibility.Collapsed;
+
         // iRacing
         var sim = Backend.IracingRunning();
-        SimText.Text = sim ? "iRacing is running" : "iRacing is not running";
+        SimText.Text = sim ? "iRacing running" : "iRacing offline";
         SimIcon.Foreground = SimText.Foreground =
             Brush(sim ? "SystemFillColorSuccessBrush" : "TextFillColorTertiaryBrush");
 
@@ -242,7 +275,7 @@ public sealed partial class MainWindow : Window
         (StateTitle.Text, StateText.Text) =
             running ? ("On the radio", sim ? "Listening. Just talk."
                                            : "Waiting for iRacing. It greets you once you are in the car.")
-            : ready ? ("Ready to race", "Both checks passed. Start the coach, then go drive.")
+            : ready ? ("Ready to race", "Start the coach, then go drive.")
             : c is null || _key is null ? ("Checking…", "Looking for Claude Code and your ElevenLabs key.")
             : ("Finish setup", !claudeOk && !keyOk ? "Claude Code and an ElevenLabs key are both needed."
                 : !claudeOk ? "Claude Code needs attention below." : "Add your ElevenLabs key below.");
@@ -266,13 +299,20 @@ public sealed partial class MainWindow : Window
         var after = (bool?)cfg["after_corner"] ?? true;
         Select(TalkBox, !proactive ? "quiet" : after ? "full" : "balanced");
 
-        Select(ModeBox, (string?)cfg["talk_mode"] == "ptt" ? "ptt" : "open");
-        ModeCard.IsExpanded = (string?)cfg["talk_mode"] == "ptt";
+        var isPtt = (string?)cfg["talk_mode"] == "ptt";
+        Select(ModeBox, isPtt ? "ptt" : "open");
+        SetPttEnabled(isPtt);
         ShowPttButton(cfg);
         FillDevices(InBox, _probe.Inputs, cfg["input_device"]);
         FillDevices(OutBox, _probe.Outputs, cfg["output_device"]);
         PitSwitch.IsOn = !((bool?)cfg["pit_dry_run"] ?? true);
         _loading = false;
+    }
+
+    private void SetPttEnabled(bool enabled)
+    {
+        PttAssign.IsEnabled = enabled;
+        PttArea.Opacity = enabled ? 1.0 : 0.45;
     }
 
     private static void Select(ComboBox box, string tag) =>
@@ -298,7 +338,7 @@ public sealed partial class MainWindow : Window
         else if (box == ModeBox)
         {
             _b.Save(("talk_mode", tag));
-            ModeCard.IsExpanded = tag == "ptt";
+            SetPttEnabled(tag == "ptt");
         }
         else if (box == InBox) _b.Save(("input_device", tag == "" ? null : tag));
         else if (box == OutBox) _b.Save(("output_device", tag == "" ? null : tag));
@@ -312,19 +352,21 @@ public sealed partial class MainWindow : Window
 
     private void ShowPttButton(JsonObject cfg)
     {
-        PttCard.Description = cfg["ptt_button"] is JsonValue b && b.TryGetValue<int>(out var n)
-            ? $"{(string?)cfg["ptt_device"] ?? "Controller"}, button {n + 1}"
-            : "No button assigned yet. Until one is, it keeps listening all the time.";
+        PttSummary.Text = cfg["ptt_button"] is JsonValue b && b.TryGetValue<int>(out var n)
+            ? $"{(string?)cfg["ptt_device"] ?? "Controller"}, btn {n + 1}"
+            : "Not assigned";
+        ToolTipService.SetToolTip(PttSummary, PttSummary.Text);
     }
 
     private async void OnPttAssign(object sender, RoutedEventArgs e)
     {
-        (PttAssign.Content, PttAssign.IsEnabled) = ("Press a button on your wheel…", false);
+        (PttAssign.Content, PttAssign.IsEnabled) = ("Press…", false);
+        PttSummary.Text = "Press a button on your wheel…";
         var hit = await _b.CaptureButtonAsync();
         if (hit is var (device, guid, button))
             _b.Save(("ptt_device", device), ("ptt_guid", guid), ("ptt_button", button));
         else
-            PttCard.Description = "No button press seen. Check that the wheel is connected and try again.";
+            PttSummary.Text = "No button press seen";
         if (hit is not null) ShowPttButton(_b.Config());
         (PttAssign.Content, PttAssign.IsEnabled) = ("Assign", true);
     }
@@ -371,7 +413,7 @@ public sealed partial class MainWindow : Window
             if (!all && !s.Success && level != "E") continue;        // plain view: the conversation and errors
 
             var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.Children.Add(new TextBlock
             {
